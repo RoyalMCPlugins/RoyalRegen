@@ -5,9 +5,12 @@ import com.mystipixel.royalregen.util.SnapshotWriter;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.Ageable;
+import org.bukkit.block.data.Bisected;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Brushable;
+import org.bukkit.block.data.type.CaveVinesPlant;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 
@@ -22,6 +25,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -49,6 +53,10 @@ public final class RegenService {
         Spot below() {
             return new Spot(world, x, y - 1, z);
         }
+
+        Spot above() {
+            return new Spot(world, x, y + 1, z);
+        }
     }
 
     /**
@@ -57,7 +65,12 @@ public final class RegenService {
      */
     static final Set<Material> STACKED = EnumSet.of(Material.SUGAR_CANE, Material.CACTUS,
             Material.BAMBOO, Material.KELP, Material.KELP_PLANT,
-            Material.TWISTING_VINES, Material.TWISTING_VINES_PLANT);
+            Material.TWISTING_VINES, Material.TWISTING_VINES_PLANT, Material.BIG_DRIPLEAF,
+            Material.BIG_DRIPLEAF_STEM);
+
+    /** Plants that hang from the block above: the same as {@link #STACKED}, upside down. */
+    static final Set<Material> HANGING = EnumSet.of(Material.WEEPING_VINES, Material.WEEPING_VINES_PLANT,
+            Material.CAVE_VINES, Material.CAVE_VINES_PLANT);
 
     private final RoyalRegenPlugin plugin;
     private final Map<Spot, Pending> pending = new LinkedHashMap<>();
@@ -98,6 +111,9 @@ public final class RegenService {
 
         // next tick: the server sets the block to air after the break event, overwriting anything now
         if (original instanceof Ageable && Zone.isCrop(original.getMaterial())) {
+            if (original instanceof Bisected half && half.getHalf() == Bisected.Half.TOP) {
+                return;                             // a pitcher seedling is one block tall
+            }
             plugin.getServer().getScheduler().runTask(plugin, () -> {
                 if (!block.getType().isAir()) {
                     return;                     // something else already refilled it
@@ -113,6 +129,121 @@ public final class RegenService {
                 }
             });
         }
+    }
+
+    /**
+     * Record a block that is about to be destroyed by physics because something next to it was harvested,
+     * due back at {@code dueAt}. Nothing stands in for it.
+     */
+    public void harvestUntil(Block block, long dueAt) {
+        Spot key = Spot.of(block);
+        if (pending.containsKey(key)) {
+            return;
+        }
+        pending.put(key, Pending.of(key, block.getBlockData(), dueAt));
+        dirty = true;
+    }
+
+    /** The latest due time of a pending block touching this one on any face, or -1 when none is pending. */
+    public long latestNeighbourDue(Block block) {
+        Spot at = Spot.of(block);
+        long latest = -1;
+        for (int[] d : FACES) {
+            Pending neighbour = pending.get(new Spot(at.world(), at.x() + d[0], at.y() + d[1], at.z() + d[2]));
+            if (neighbour != null && neighbour.dueAt() > latest) {
+                latest = neighbour.dueAt();
+            }
+        }
+        return latest;
+    }
+
+    private static final int[][] FACES = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+
+    /** When this block is due back, or -1 when it isn't pending. */
+    public long dueAt(Block block) {
+        Pending at = pending.get(Spot.of(block));
+        return at == null ? -1 : at.dueAt();
+    }
+
+    /** Whether {@code data} is what will be restored here, rather than something standing in for it. */
+    boolean isOriginal(Block block, BlockData data) {
+        Pending at = pending.get(Spot.of(block));
+        return at != null && at.original().equals(data);
+    }
+
+    /** Hold a pending block back until {@code dueAt}, if it was due sooner. */
+    void delay(Block block, long dueAt) {
+        Spot at = Spot.of(block);
+        Pending old = pending.get(at);
+        if (old != null && old.dueAt() < dueAt) {
+            pending.put(at, Pending.of(at, old.original(), dueAt));
+            dirty = true;
+        }
+    }
+
+    /**
+     * Drop the pending restore at this block, so an admin's edit there is kept, along with the rest of a
+     * plant that would return floating without it.
+     */
+    public void forget(Block block) {
+        if (forget(pending, Spot.of(block), p -> p.original().getMaterial(),
+                p -> p.original() instanceof Bisected half ? half.getHalf() : null)) {
+            dirty = true;
+        }
+    }
+
+    /** Pure, for tests. Returns whether anything was dropped. */
+    static <P> boolean forget(Map<Spot, P> pending, Spot at, Function<P, Material> type,
+                              Function<P, Bisected.Half> half) {
+        P gone = pending.remove(at);
+        boolean any = gone != null;
+        if (gone != null && half.apply(gone) != null) {
+            Spot other = half.apply(gone) == Bisected.Half.TOP ? at.below() : at.above();
+            P rest = pending.get(other);
+            if (rest != null && type.apply(rest) == type.apply(gone)) {
+                pending.remove(other);
+            }
+        }
+        for (Spot up = at.above(); pending.get(up) != null && STACKED.contains(type.apply(pending.get(up)));
+             up = up.above()) {
+            pending.remove(up);
+            any = true;
+        }
+        for (Spot down = at.below(); pending.get(down) != null && HANGING.contains(type.apply(pending.get(down)));
+             down = down.below()) {
+            pending.remove(down);
+            any = true;
+        }
+        return any;
+    }
+
+    /** Put back every pending block in this zone now, whatever its timer says. Unloaded chunks stay pending. */
+    public int restoreZone(Zone zone) {
+        int n = 0;
+        var it = pending.entrySet().iterator();
+        while (it.hasNext()) {
+            var entry = it.next();
+            Spot at = entry.getKey();
+            if (zone.contains(at.world(), at.x(), at.y(), at.z()) && restore(at, entry.getValue().original())) {
+                it.remove();
+                n++;
+            }
+        }
+        if (n > 0) {
+            dirty = true;
+        }
+        return n;
+    }
+
+    /** Forget every pending block in this zone without restoring it: the spots keep what is there now. */
+    public int clearZone(Zone zone) {
+        int before = pending.size();
+        pending.keySet().removeIf(at -> zone.contains(at.world(), at.x(), at.y(), at.z()));
+        int n = before - pending.size();
+        if (n > 0) {
+            dirty = true;
+        }
+        return n;
     }
 
     /**
@@ -155,7 +286,7 @@ public final class RegenService {
         }
         for (Spot at : restoreOrder(due, pending::containsKey)) {
             // re-checked against the live map: restoreOrder assumes every earlier spot came back
-            if (STACKED.contains(due.get(at)) && pending.containsKey(at.below())) {
+            if (waitsForSupport(at, due.get(at), pending::containsKey)) {
                 continue;
             }
             // only forget it once it is back; unloaded chunks are retried on a later tick
@@ -167,22 +298,47 @@ public final class RegenService {
     }
 
     /**
-     * The due spots to restore this tick, lowest first. A stacked plant waits while the block it stands on
-     * is still pending and not restored earlier in the same pass, so a column never comes back floating
-     * over a gap. Pure, for tests: {@code pending} answers for every pending spot, due or not.
+     * The due spots to restore this tick. A stacked plant waits while the block it stands on is still
+     * pending and not restored earlier in the same pass, and a hanging plant waits the same way for the
+     * block it hangs from, so a column never comes back floating over a gap. Standing blocks go lowest
+     * first, then hanging ones highest first. Pure, for tests: {@code pending} answers for every pending
+     * spot, due or not.
      */
     static List<Spot> restoreOrder(Map<Spot, Material> due, Predicate<Spot> pending) {
         List<Spot> sorted = new ArrayList<>(due.keySet());
         sorted.sort(Comparator.comparingInt(Spot::y));
         Set<Spot> order = new LinkedHashSet<>();
         for (Spot at : sorted) {
+            Material type = due.get(at);
+            if (HANGING.contains(type)) {
+                continue;
+            }
             Spot below = at.below();
-            if (STACKED.contains(due.get(at)) && pending.test(below) && !order.contains(below)) {
+            if (STACKED.contains(type) && pending.test(below) && !order.contains(below)) {
+                continue;
+            }
+            order.add(at);
+        }
+        for (int i = sorted.size() - 1; i >= 0; i--) {
+            Spot at = sorted.get(i);
+            if (!HANGING.contains(due.get(at))) {
+                continue;
+            }
+            Spot above = at.above();
+            if (pending.test(above) && !order.contains(above)) {
                 continue;
             }
             order.add(at);
         }
         return List.copyOf(order);
+    }
+
+    // whether the block this plant grows on (or hangs from) is still waiting to return
+    static boolean waitsForSupport(Spot at, Material type, Predicate<Spot> pending) {
+        if (STACKED.contains(type)) {
+            return pending.test(at.below());
+        }
+        return HANGING.contains(type) && pending.test(at.above());
     }
 
     /**
@@ -324,7 +480,47 @@ public final class RegenService {
         if (world == null || !world.isChunkLoaded(at.x() >> 4, at.z() >> 4)) {
             return false;
         }
-        world.getBlockAt(at.x(), at.y(), at.z()).setBlockData(original, false);
+        Block block = world.getBlockAt(at.x(), at.y(), at.z());
+        block.setBlockData(original, false);
+        joinColumn(block, original.getMaterial());
         return true;
+    }
+
+    // Cutting a vine or kelp turns the piece it grew from into the growing tip. With a piece on it again
+    // that one is part of the body, which vanilla would only notice on the next update.
+    private static void joinColumn(Block block, Material type) {
+        Material tip = tipOf(type);
+        if (tip == null) {
+            return;
+        }
+        Block grewFrom = block.getRelative(HANGING.contains(type) ? BlockFace.UP : BlockFace.DOWN);
+        if (grewFrom.getType() != tip) {
+            return;
+        }
+        BlockData body = bodyOf(tip).createBlockData();
+        if (body instanceof CaveVinesPlant now && grewFrom.getBlockData() instanceof CaveVinesPlant before) {
+            now.setBerries(before.hasBerries());
+        }
+        grewFrom.setBlockData(body, false);
+    }
+
+    /** The growing end of the two-type plant this block belongs to, or null for anything else. */
+    static Material tipOf(Material type) {
+        return switch (type) {
+            case WEEPING_VINES, WEEPING_VINES_PLANT -> Material.WEEPING_VINES;
+            case CAVE_VINES, CAVE_VINES_PLANT -> Material.CAVE_VINES;
+            case TWISTING_VINES, TWISTING_VINES_PLANT -> Material.TWISTING_VINES;
+            case KELP, KELP_PLANT -> Material.KELP;
+            default -> null;
+        };
+    }
+
+    private static Material bodyOf(Material tip) {
+        return switch (tip) {
+            case WEEPING_VINES -> Material.WEEPING_VINES_PLANT;
+            case CAVE_VINES -> Material.CAVE_VINES_PLANT;
+            case TWISTING_VINES -> Material.TWISTING_VINES_PLANT;
+            default -> Material.KELP_PLANT;
+        };
     }
 }

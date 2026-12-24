@@ -21,7 +21,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
 
-/** {@code /royalregen reload|status|pos1|pos2|create}: admin tools, including in-game zone creation. */
+/** {@code /royalregen reload|status|pos1|pos2|create|restore|clear}: admin tools, including in-game zone creation. */
 public final class RoyalRegenCommand implements CommandExecutor, TabCompleter, Listener {
 
     // zone ids become config keys
@@ -65,17 +65,47 @@ public final class RoyalRegenCommand implements CommandExecutor, TabCompleter, L
             }
             case "pos1", "pos2" -> corner(sender, action);
             case "create" -> create(sender, args);
+            case "restore", "clear" -> pending(sender, action, args);
             default -> plugin.messages().reply(sender, "admin.usage", "%label%", label);
         }
         return true;
     }
 
+    // restore: bring a zone's waiting blocks back now. clear: forget them, keeping what is there now.
+    private void pending(CommandSender sender, String action, String[] args) {
+        if (args.length < 2) {
+            plugin.messages().reply(sender, "admin.pending.usage", "%action%", action);
+            return;
+        }
+        Zone zone = null;
+        for (Zone candidate : plugin.zones()) {
+            if (candidate.id().equalsIgnoreCase(args[1])) {
+                zone = candidate;
+                break;
+            }
+        }
+        if (zone == null) {
+            plugin.messages().reply(sender, "admin.pending.unknown-zone", "%zone%", args[1]);
+            return;
+        }
+        if (action.equals("restore")) {
+            plugin.messages().reply(sender, "admin.pending.restored", "%zone%", zone.id(),
+                    "%count%", String.valueOf(plugin.regen().restoreZone(zone)));
+        } else {
+            plugin.messages().reply(sender, "admin.pending.cleared", "%zone%", zone.id(),
+                    "%count%", String.valueOf(plugin.regen().clearZone(zone)));
+        }
+    }
+
+    // The block being looked at, so a corner can be put exactly on the soil or the top crop. Standing in a
+    // field gives the farmland's Y (it is lower than a full block) and misses the crops above.
     private void corner(CommandSender sender, String which) {
         if (!(sender instanceof Player player)) {
             plugin.messages().reply(sender, "admin.corner.players-only");
             return;
         }
-        Location at = player.getLocation();
+        Block target = player.getTargetBlockExact(6);
+        Location at = target != null && !target.getType().isAir() ? target.getLocation() : player.getLocation();
         (which.equals("pos1") ? pos1 : pos2).put(player.getUniqueId(), at);
         plugin.messages().reply(sender, "admin.corner.set", "%corner%", String.valueOf(which.charAt(3)),
                 "%x%", String.valueOf(at.getBlockX()), "%y%", String.valueOf(at.getBlockY()),
@@ -160,6 +190,11 @@ public final class RoyalRegenCommand implements CommandExecutor, TabCompleter, L
 
         plugin.messages().reply(sender, "admin.create.done", "%zone%", id, "%block%", blockKey,
                 "%seconds%", String.valueOf(seconds));
+        int height = Math.abs(a.getBlockY() - b.getBlockY()) + 1;
+        if (height <= 2) {
+            plugin.messages().reply(sender, "admin.create.thin", "%height%", String.valueOf(height),
+                    "%zone%", id);
+        }
         plugin.messages().reply(sender, "admin.create.hint", "%zone%", id);
     }
 
@@ -173,8 +208,13 @@ public final class RoyalRegenCommand implements CommandExecutor, TabCompleter, L
     public List<String> onTabComplete(@NotNull CommandSender sender, @NotNull Command command,
                                       @NotNull String alias, String[] args) {
         if (args.length == 1 && sender.hasPermission("royalregen.admin")) {
-            return List.of("reload", "status", "pos1", "pos2", "create").stream()
+            return List.of("reload", "status", "pos1", "pos2", "create", "restore", "clear").stream()
                     .filter(s -> s.startsWith(args[0].toLowerCase())).toList();
+        }
+        if (args.length == 2 && sender.hasPermission("royalregen.admin")
+                && (args[0].equalsIgnoreCase("restore") || args[0].equalsIgnoreCase("clear"))) {
+            return plugin.zones().stream().map(Zone::id)
+                    .filter(s -> s.startsWith(args[1].toLowerCase(Locale.ROOT))).toList();
         }
         return List.of();
     }

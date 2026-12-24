@@ -95,4 +95,50 @@ class RestoreOrderTest {
         assertEquals(true, order.indexOf(at(64)) < order.indexOf(at(65)));
         assertEquals(true, order.indexOf(b0) < order.indexOf(b1));
     }
+
+    @Test
+    void aHangingVineWaitsForThePieceAboveIt() {
+        // bottom segment cut first (due now), the segment it hangs from cut later (still pending)
+        Map<Spot, Material> due = Map.of(at(60), Material.WEEPING_VINES);
+        assertEquals(List.of(), RegenService.restoreOrder(due, Set.of(at(60), at(61))::contains));
+    }
+
+    @Test
+    void aHangingColumnComesBackTopDownInOnePass() {
+        Map<Spot, Material> due = new LinkedHashMap<>();
+        due.put(at(58), Material.CAVE_VINES);
+        due.put(at(60), Material.CAVE_VINES_PLANT);
+        due.put(at(59), Material.CAVE_VINES_PLANT);
+        due.put(at(61), Material.STONE);                // the ceiling it hangs from
+        assertEquals(List.of(at(61), at(60), at(59), at(58)), RegenService.restoreOrder(due, due::containsKey));
+    }
+
+    @Test
+    void aHangingPlantDoesNotWaitOnTheBlockBelowIt() {
+        Map<Spot, Material> due = Map.of(at(60), Material.WEEPING_VINES);
+        assertEquals(List.of(at(60)), RegenService.restoreOrder(due, Set.of(at(59), at(60))::contains));
+    }
+
+    @Test
+    void anAdminsEditDropsTheRestOfThePlantThatStoodOnIt() {
+        Map<Spot, Material> pending = new LinkedHashMap<>();
+        pending.put(at(64), Material.SUGAR_CANE);
+        pending.put(at(65), Material.SUGAR_CANE);
+        pending.put(at(66), Material.SUGAR_CANE);
+        pending.put(at(67), Material.STONE);
+        assertEquals(true, RegenService.forget(pending, at(64), type -> type, type -> null));
+        assertEquals(Set.of(at(67)), pending.keySet());
+    }
+
+    @Test
+    void anAdminsEditDropsTheVineBelowButNotWhatStandsOnIt() {
+        Map<Spot, Material> pending = new LinkedHashMap<>();
+        pending.put(at(63), Material.WEEPING_VINES);
+        pending.put(at(64), Material.WEEPING_VINES_PLANT);
+        pending.put(at(66), Material.STONE);
+        // the ceiling itself was not pending, the admin just built there
+        assertEquals(true, RegenService.forget(pending, at(65), type -> type, type -> null));
+        assertEquals(Set.of(at(66)), pending.keySet());
+        assertEquals(false, RegenService.forget(pending, at(65), type -> type, type -> null));
+    }
 }

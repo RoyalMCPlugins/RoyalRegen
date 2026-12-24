@@ -7,12 +7,18 @@ prefix: ""
 # Shown when a crop is broken before it has grown.
 not-grown: "&7That isn't ready to harvest yet."
 
+# Shown when breaking something that was harvested and is waiting to return.
+still-growing: "&7This was just harvested. It's back in &f%seconds%s&7."
+
 # Shown when breaking something in a zone that isn't on its harvest list. %zone% is
 # the zone's display-name. A zone can set its own with 'deny-message:' in config.yml.
 not-harvestable: "&cYou can't break that here."
 
 # Shown when a log has 'require-leaves' and isn't part of a living tree.
 not-a-tree: "&7You can only fell living trees."
+
+# Shown when digging out a block that pays out to a brush instead.
+brush-only: "&7Use a brush on that."
 
 # Shown when trying to place a block inside a zone.
 no-building: "&cYou can't build here."
@@ -35,13 +41,13 @@ zone-defaults:
 # /royalregen admin command output (sent without the prefix).
 admin:
   no-permission: "&cYou don't have permission to do that."
-  usage: "&cUsage: &e/%label% reload|status|pos1|pos2|create <id> [regen-seconds]"
+  usage: "&cUsage: &e/%label% reload|status|pos1|pos2|create <id> [regen-seconds]|restore <zone>|clear <zone>"
   status:
     header: "&6RoyalRegen &8» &f%zones%&7 zone(s), &f%pending%&7 block(s) waiting to return"
     zone: "  &8· &e%zone% &7in &f%world%&7: %blocks% block type(s), %seconds%s regen"
   corner:
     players-only: "&cOnly players can set corners."
-    # %corner% is 1 or 2
+    # %corner% is 1 or 2. The corner is the block you look at, or your feet when you look at nothing.
     set: "&6RoyalRegen &8» &7Corner &f%corner%&7 set to &f%x%, %y%, %z%&7 in &f%world%&7."
   create:
     players-only: "&cOnly players can create zones."
@@ -53,4 +59,11 @@ admin:
     no-target: "&cLook at the block players should harvest here. It seeds the zone's block list."
     bad-seconds: "&cregen-seconds must be a number."
     done: "&6RoyalRegen &8» &aZone '&e%zone%&a' created and live: &f%block%&a on a %seconds%s timer."
+    # the zone is only 1 or 2 blocks tall, so it may hold the crops but not the soil, or the other way round
+    thin: "&eZone '%zone%' is only %height% block(s) tall. Make sure it covers both the soil and what grows on it: look at the lowest and highest block when setting the corners."
     hint: "&7Add more blocks (and drops/felling options) under &fzones.%zone%.blocks&7 in config.yml, then &f/royalregen reload&7."
+  pending:
+    usage: "&cUsage: &e/royalregen %action% <zone>"
+    unknown-zone: "&cNo loaded zone is called '&e%zone%&c'."
+    restored: "&6RoyalRegen &8» &f%count%&7 waiting block(s) in &e%zone%&7 put back now."
+    cleared: "&6RoyalRegen &8» &f%count%&7 waiting block(s) in &e%zone%&7 forgotten; what is there now stays."
