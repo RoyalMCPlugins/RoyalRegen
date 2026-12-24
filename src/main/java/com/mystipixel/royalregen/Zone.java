@@ -259,7 +259,7 @@ public final class Zone {
     }
 
     // accepts minecraft:potatoes or POTATOES; an uppercased namespaced key matches nothing
-    private static Material material(String key) {
+    public static Material material(String key) {
         String name = key.contains(":") ? key.substring(key.indexOf(':') + 1) : key;
         Material direct = Material.matchMaterial(name.toUpperCase(Locale.ROOT));
         return direct != null ? direct : Material.matchMaterial(key.toLowerCase(Locale.ROOT));
@@ -327,6 +327,10 @@ public final class Zone {
     public String id() { return id; }
     public String world() { return world; }
     public int minX() { return minX; }
+    public int minY() { return minY; }
+    public int maxY() { return maxY; }
+    /** The listed blocks, in config order. */
+    public java.util.Set<Material> blocks() { return java.util.Collections.unmodifiableSet(rules.keySet()); }
     public int minZ() { return minZ; }
     public int maxX() { return maxX; }
     public int maxZ() { return maxZ; }

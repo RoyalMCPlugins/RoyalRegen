@@ -147,13 +147,40 @@ checks as a break plus a place, and starting to brush is a right-click on the bl
 ```text
 /royalregen status                        Zones loaded and blocks waiting to return
 /royalregen reload                        Re-read zones and messages
-/royalregen pos1 | pos2                   Set a zone's corner on the block you look at (or where you stand)
+/royalregen wand                          A stick that sets the corners: left-click for 1, right-click for 2
+/royalregen pos1 | pos2                   Set a corner on the block you look at (or where you stand)
 /royalregen create <id> [regen-seconds]   Write a zone from the corners, seeded with the block you're looking at
+/royalregen redefine <zone>               Move a zone to your two corners
+/royalregen addblock <zone> [seconds]     Make the block you look at harvestable there, with its own timer if given
+/royalregen removeblock <zone>            Stop the block you look at being harvestable there
+/royalregen info [zone]                   Corners, size, timer, blocks and how many are waiting
+/royalregen show [zone]                   Outline a zone in particles only you see, for 30 seconds
 /royalregen restore <zone>                Put a zone's waiting blocks back now
 /royalregen clear <zone>                  Forget a zone's waiting blocks, keeping what is there now
+/royalregen delete <zone> confirm         Remove a zone from config.yml
+/royalregen bypass                        Be treated as a player, to test your own zones. Again to edit
 ```
 
 Aliases: `/rregen`, `/regen`.
+
+## Placeholders
+
+With [PlaceholderAPI](https://modrinth.com/plugin/placeholderapi) installed:
+
+| Placeholder | Shows |
+|---|---|
+| `%royalregen_zone%` | The id of the zone the player is in, empty outside one |
+| `%royalregen_zone_name%` | Its display name |
+| `%royalregen_discovered%` | How many zones the player has discovered |
+| `%royalregen_zones_total%` | How many there are to discover |
+
+Any plugin that can check a placeholder can use the zone, for example to give more skill XP in one mine
+than in another.
+
+## For developers
+
+In `com.mystipixel.royalregen.api`: `RegenHarvestEvent` (a harvest that is certain, so safe to reward),
+`RegenRestoreEvent`, `ZoneEnterEvent`, and `RoyalRegenApi.zoneIdAt(block)` and `isWaiting(block)`.
 
 ## Permissions
 

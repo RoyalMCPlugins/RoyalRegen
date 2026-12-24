@@ -1,6 +1,7 @@
 package com.mystipixel.royalregen;
 
 import com.destroystokyo.paper.event.block.BlockDestroyEvent;
+import com.mystipixel.royalregen.api.RegenHarvestEvent;
 import io.papermc.paper.event.block.PlayerShearBlockEvent;
 import io.papermc.paper.event.player.PlayerItemFrameChangeEvent;
 import org.bukkit.GameMode;
@@ -223,7 +224,21 @@ public final class RegenListener implements Listener {
         }
     }
 
+    // editors who asked to be treated as players (/royalregen bypass), until they log out
+    private static final Set<UUID> TESTING = new HashSet<>();
+
+    /** Switch between editing and being treated as a player. Returns whether they can edit now. */
+    public static boolean toggleEditing(Player player) {
+        if (!TESTING.remove(player.getUniqueId())) {
+            TESTING.add(player.getUniqueId());
+        }
+        return editing(player);
+    }
+
     static boolean editing(Player player) {
+        if (!TESTING.isEmpty() && TESTING.contains(player.getUniqueId())) {
+            return false;
+        }
         return player.getGameMode() == GameMode.CREATIVE || player.hasPermission(BYPASS);
     }
 
@@ -434,6 +449,7 @@ public final class RegenListener implements Listener {
         for (ItemStack drop : rule.drops()) {
             block.getWorld().dropItemNaturally(block.getLocation().add(0.5, 0.2, 0.5), drop.clone());
         }
+        new RegenHarvestEvent(event.getPlayer(), block, zone.id(), RegenHarvestEvent.Cause.BREAK).callEvent();
     }
 
     // Paper has no brush event. EntityChangeBlockEvent fires on every dust stage; the finish is the
@@ -456,6 +472,7 @@ public final class RegenListener implements Listener {
 
         payOut(player, block, rule.brush());
         plugin.regen().harvestBrushed(block, rule.regenMillis(), rule.placeholder());
+        new RegenHarvestEvent(player, block, zone.id(), RegenHarvestEvent.Cause.BRUSH).callEvent();
     }
 
     // cancelling discards the vanilla brush loot (only blocks generated with a loot table have any)
@@ -760,6 +777,7 @@ public final class RegenListener implements Listener {
         Zone.Rule rule = zone == null || editing(event.getPlayer()) ? null : pickRule(zone, block.getType());
         if (rule != null) {
             plugin.regen().harvest(block, rule.regenMillis());
+            new RegenHarvestEvent(event.getPlayer(), block, zone.id(), RegenHarvestEvent.Cause.PICK).callEvent();
         }
     }
 
@@ -1066,6 +1084,7 @@ public final class RegenListener implements Listener {
     public void onQuit(PlayerQuitEvent event) {
         plugin.discovery().forget(event.getPlayer());
         lastNotice.remove(event.getPlayer().getUniqueId());
+        TESTING.remove(event.getPlayer().getUniqueId());
     }
 
     private static boolean isMature(Block block) {

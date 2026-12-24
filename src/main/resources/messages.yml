@@ -43,7 +43,8 @@ admin:
   # Told to admins as they join when config.yml could not be read at startup.
   config-broken: "&cRoyalRegen could not read config.yml: &e%error%&c. It runs on the last config that worked, or keeps the zones' worlds closed to building. Fix it, then &e/royalregen reload&c."
   no-permission: "&cYou don't have permission to do that."
-  usage: "&cUsage: &e/%label% reload|status|pos1|pos2|create <id> [regen-seconds]|restore <zone>|clear <zone>"
+  help: "&cUsage: &e/%label% reload|status|wand|pos1|pos2|create|info|show|redefine|addblock|removeblock|restore|clear|delete|bypass"
+  players-only: "&cOnly players can do that."
   status:
     header: "&6RoyalRegen &8» &f%zones%&7 zone(s), &f%pending%&7 block(s) waiting to return"
     zone: "  &8· &e%zone% &7in &f%world%&7: %blocks% block type(s), %seconds%s regen"
@@ -69,3 +70,39 @@ admin:
     unknown-zone: "&cNo loaded zone is called '&e%zone%&c'."
     restored: "&6RoyalRegen &8» &f%count%&7 waiting block(s) in &e%zone%&7 put back now."
     cleared: "&6RoyalRegen &8» &f%count%&7 waiting block(s) in &e%zone%&7 forgotten; what is there now stays."
+  wand:
+    name: "&6Zone Wand"
+    given: "&6RoyalRegen &8» &7Left-click a block for corner &f1&7, right-click for corner &f2&7. Then &f/royalregen create <id>&7 or &fredefine <zone>&7."
+    full: "&cYour inventory is full."
+  # The outline is drawn in particles that only you see, for 30 seconds.
+  show:
+    usage: "&cUsage: &e/royalregen show <zone> &7(or stand in one)"
+    started: "&6RoyalRegen &8» &7Outlining &e%zone%&7 for 30 seconds. &f/royalregen show&7 turns it off."
+    stopped: "&6RoyalRegen &8» &7Outline off."
+    whole-world: "&6RoyalRegen &8» &e%zone%&7 has no corners: it covers its whole world."
+    other-world: "&c'&e%zone%&c' is in another world: &f%world%&c."
+  info:
+    usage: "&cUsage: &e/royalregen info <zone> &7(or stand in one)"
+    header: "&6RoyalRegen &8» &e%zone% &7in &f%world%&7: %seconds%s regen, &f%pending%&7 block(s) waiting"
+    corners: "  &8· &7From &f%min%&7 to &f%max%&7 (%size%)"
+    whole-world: "  &8· &7Covers the whole world"
+    blocks: "  &8· &7Harvestable: &f%blocks%"
+  redefine:
+    usage: "&cUsage: &e/royalregen redefine <zone> &7(sets it to your two corners)"
+    done: "&6RoyalRegen &8» &aZone '&e%zone%&a' now has your corners."
+  block:
+    usage: "&cUsage: &e/royalregen %action% <zone> &7(looking at the block)"
+    no-target: "&cLook at the block first."
+    listed: "&c%block% is already harvestable in '&e%zone%&c'."
+    not-listed: "&c%block% isn't harvestable in '&e%zone%&c'."
+    waiting: "&cA harvested block is waiting to return there. Look at another one."
+    last: "&cThat is the only block in '&e%zone%&c'. A zone needs at least one."
+    added: "&6RoyalRegen &8» &f%block%&a is now harvestable in '&e%zone%&a'."
+    removed: "&6RoyalRegen &8» &f%block%&7 is no longer harvestable in '&e%zone%&7'."
+  delete:
+    usage: "&cUsage: &e/royalregen delete <zone>"
+    confirm: "&eThis removes '%zone%' and its settings from config.yml. Run &f/royalregen delete %zone% confirm&e to do it."
+    done: "&6RoyalRegen &8» &7Zone '&e%zone%&7' is gone, &f%count%&7 waiting block(s) were put back first."
+  bypass:
+    editing: "&6RoyalRegen &8» &aYou can edit zones again."
+    testing: "&6RoyalRegen &8» &7Zones now treat you as a player: you can only harvest. Run &f/royalregen bypass&7 again to edit, or log out."
