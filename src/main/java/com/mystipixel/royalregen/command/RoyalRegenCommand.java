@@ -2,18 +2,23 @@ package com.mystipixel.royalregen.command;
 
 import com.mystipixel.royalregen.RoyalRegenPlugin;
 import com.mystipixel.royalregen.Zone;
+import com.mystipixel.royalregen.util.DataFiles;
 import org.bukkit.Location;
 import org.bukkit.block.Block;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandExecutor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.command.TabCompleter;
+import org.bukkit.configuration.InvalidConfigurationException;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerQuitEvent;
 import org.jetbrains.annotations.NotNull;
 
+import java.io.File;
+import java.io.IOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -124,20 +129,18 @@ public final class RoyalRegenCommand implements CommandExecutor, TabCompleter, L
             return;
         }
         String id = args[1].toLowerCase(Locale.ROOT);
-        // Reload from disk so saving doesn't discard the admin's edits, but parse it on the side
-        // first: a broken file reloads as empty, and saving that would wipe every other zone.
-        java.io.File file = new java.io.File(plugin.getDataFolder(), "config.yml");
-        if (file.exists()) {
-            try {
-                new org.bukkit.configuration.file.YamlConfiguration().load(file);
-            } catch (java.io.IOException | org.bukkit.configuration.InvalidConfigurationException broken) {
-                plugin.messages().reply(sender, "admin.create.config-broken",
-                        "%error%", String.valueOf(broken.getMessage()));
-                return;
-            }
+        // The file as it is on disk, so saving keeps the admin's unloaded edits. A broken one is refused:
+        // writing it back would wipe every other zone.
+        File file = new File(plugin.getDataFolder(), "config.yml");
+        YamlConfiguration cfg;
+        try {
+            cfg = DataFiles.load(file);
+        } catch (IOException | InvalidConfigurationException broken) {
+            plugin.messages().reply(sender, "admin.create.config-broken",
+                    "%error%", String.valueOf(broken.getMessage()));
+            return;
         }
-        plugin.reloadConfig();
-        if (plugin.getConfig().isConfigurationSection("zones." + id)) {
+        if (cfg.isConfigurationSection("zones." + id)) {
             plugin.messages().reply(sender, "admin.create.exists", "%zone%", id);
             return;
         }
@@ -168,7 +171,6 @@ public final class RoyalRegenCommand implements CommandExecutor, TabCompleter, L
         }
 
         String base = "zones." + id;
-        var cfg = plugin.getConfig();
         cfg.set(base + ".enabled", true);
         cfg.set(base + ".world", a.getWorld().getName());
         cfg.set(base + ".display-name", plugin.messages().get("zone-defaults.display-name", "%id%", id));
@@ -185,7 +187,12 @@ public final class RoyalRegenCommand implements CommandExecutor, TabCompleter, L
         } else {
             cfg.createSection(base + ".blocks." + blockKey);
         }
-        plugin.saveConfig();
+        try {
+            DataFiles.write(file, cfg.saveToString());
+        } catch (IOException e) {
+            plugin.messages().reply(sender, "admin.create.config-broken", "%error%", String.valueOf(e.getMessage()));
+            return;
+        }
         plugin.reloadZones();
 
         plugin.messages().reply(sender, "admin.create.done", "%zone%", id, "%block%", blockKey,

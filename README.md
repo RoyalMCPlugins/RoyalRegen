@@ -76,7 +76,7 @@ Block names work with or without the `minecraft:` namespace. Per-block options:
 |---|---|
 | `require-mature` | Refuse a crop that hasn't finished growing. On by default for crops, off for everything else — sugar cane, cactus and bamboo have an age, but it isn't ripeness. |
 | `regen-seconds` | This block's own timer instead of the zone's. Decimals are fine. |
-| `drops` | Replace the vanilla drops, e.g. `[WHEAT:1, WHEAT_SEEDS:1]`. Leave it out almost always — see the note on economy. |
+| `drops` | Replace the vanilla drops, e.g. `[WHEAT:1, WHEAT_SEEDS:1]`. `[]` gives nothing. Leave it out almost always — see the note on economy. |
 | `require-leaves` | Logs: refuse one that isn't part of a living tree, so trees are harvestable and a wall of the same log isn't. |
 | `fell` | Logs: breaking one brings the connected tree down, a few logs per tick, within the zone. Needs `royalregen.fell` (configurable under `felling:`). |
 | `placeholder` | What stands in the block's place until it comes back, e.g. `bedrock` in a mine. Can also be set once per zone; `none` turns it off for one block. Crops ignore it and regrow from a seedling. The placeholder can't be broken. |
@@ -224,8 +224,16 @@ that is waiting to return, that restore is dropped, so it can't overwrite the ne
 whole zone at once, `/royalregen restore <zone>` puts its waiting blocks back now and
 `/royalregen clear <zone>` forgets them.
 
-**Pending blocks are restored on shutdown**, so a restart never leaves a field full of bare stems. They
-are also saved every few seconds, so a crash doesn't lose them either.
+**A broken config.yml doesn't open the zones.** A reload keeps the zones that are loaded. If the server
+starts with one, the plugin runs on `config.last-good.yml`, a copy it keeps of the last config that worked,
+and tells admins when they join. Without that copy it closes the worlds named in the file to building until
+the config is fixed.
+
+**A block doesn't return on top of a player.** It waits until nobody stands in the spot.
+
+**Pending blocks are restored on shutdown** where their chunk is loaded, so a restart never leaves a field
+full of bare stems; the rest return when their chunk next loads. They are also saved every few seconds, so
+a crash doesn't lose them either.
 
 **An unloaded chunk or world defers a restore rather than losing it.** The block comes back once the
 chunk (or a world loaded later by another plugin) is there, instead of staying broken forever.

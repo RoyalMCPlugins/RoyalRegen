@@ -24,6 +24,8 @@ public final class Zone {
     /**
      * What one harvestable block gives, and the conditions on taking it.
      *
+     * @param replaceDrops  whether {@code drops} stands in for the vanilla ones; with an empty list the
+     *                      block gives nothing
      * @param requireMature refuses an unripe plant; defaults on for crops only (see {@link #isCrop})
      * @param requireLeaves logs only: refuses a log that is not part of a living tree
      * @param regenMillis   how long this block takes to come back; defaults to the zone's timer
@@ -32,7 +34,7 @@ public final class Zone {
      *                      Crops ignore it.
      * @param brush         suspicious sand and gravel only: the brush payout, or null for none
      */
-    public record Rule(List<ItemStack> drops, boolean requireMature, boolean requireLeaves,
+    public record Rule(List<ItemStack> drops, boolean replaceDrops, boolean requireMature, boolean requireLeaves,
                        long regenMillis, boolean fell, Material placeholder, Brush brush) {
     }
 
@@ -152,13 +154,17 @@ public final class Zone {
             }
             ConfigurationSection rule = blocks.getConfigurationSection(key);
             List<ItemStack> drops = new ArrayList<>();
-            if (rule != null) {
-                for (String line : rule.getStringList("drops")) {
+            boolean replaceDrops = false;
+            if (rule != null && rule.isList("drops")) {
+                List<String> lines = rule.getStringList("drops");
+                for (String line : lines) {
                     ItemStack item = parseItem(line, id, logger);
                     if (item != null) {
                         drops.add(item);
                     }
                 }
+                // [] means no drops; a list with only mistakes in it keeps the vanilla ones
+                replaceDrops = lines.isEmpty() || !drops.isEmpty();
             }
             boolean mature = rule == null
                     ? isCrop(material)
@@ -178,7 +184,7 @@ public final class Zone {
                             + " brush section.");
                 }
             }
-            rules.put(material, new Rule(List.copyOf(drops), mature, leaves, ruleMillis, fell, placeholder,
+            rules.put(material, new Rule(List.copyOf(drops), replaceDrops, mature, leaves, ruleMillis, fell, placeholder,
                     brush));
         }
         if (rules.isEmpty()) {
@@ -263,7 +269,7 @@ public final class Zone {
         if (line == null || line.isBlank()) {
             return null;
         }
-        String[] parts = line.split(":");
+        String[] parts = line.strip().replaceFirst("(?i)^minecraft:", "").split(":");
         Material material = Material.matchMaterial(parts[0].trim().toUpperCase(Locale.ROOT));
         if (material == null || !material.isItem()) {
             logger.warning("Zone '" + zone + "': drop '" + parts[0] + "' isn't an item, ignoring it.");

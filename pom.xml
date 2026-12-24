@@ -22,6 +22,10 @@
             <id>papermc</id>
             <url>https://repo.papermc.io/repository/maven-public/</url>
         </repository>
+        <repository>
+            <id>royal-common-dev</id>
+            <url>https://raw.githubusercontent.com/RoyalMCPlugins/royal-common/maven-dev</url>
+        </repository>
     </repositories>
 
     <dependencies>
@@ -30,6 +34,12 @@
             <artifactId>paper-api</artifactId>
             <version>26.2.build.123-stable</version>
             <scope>provided</scope>
+        </dependency>
+        <!-- Shaded and relocated. A dev build: swap for a release before this goes to main. -->
+        <dependency>
+            <groupId>com.github.joogiebear</groupId>
+            <artifactId>royal-common</artifactId>
+            <version>2026.52.0-dev.4</version>
         </dependency>
         <!-- bStats is shaded (relocated) into the jar; it is not a library-loader artifact. -->
         <dependency>
@@ -82,6 +92,10 @@
                             <!-- bStats requires its classes to be relocated, so several plugins on the
                                  same server can't clash over one copy of the metrics classes. -->
                             <relocations>
+                                <relocation>
+                                    <pattern>com.mystipixel.royalcommon</pattern>
+                                    <shadedPattern>com.mystipixel.royalregen.libs.royalcommon</shadedPattern>
+                                </relocation>
                                 <relocation>
                                     <pattern>org.bstats</pattern>
                                     <shadedPattern>com.mystipixel.royalregen.libs.bstats</shadedPattern>

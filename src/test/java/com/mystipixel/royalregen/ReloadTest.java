@@ -1,30 +1,58 @@
 package com.mystipixel.royalregen;
 
+import com.mystipixel.royalcommon.config.ConfigFile;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.io.File;
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Set;
+import java.util.logging.Logger;
 
-import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ReloadTest {
 
-    @Test
-    void aValidOrMissingFileHasNoError(@TempDir Path dir) throws IOException {
-        Path good = dir.resolve("good.yml");
-        Files.writeString(good, "zones:\n  mine:\n    world: hub\n");
-        assertNull(RoyalRegenPlugin.yamlError(good.toFile()));
-        assertNull(RoyalRegenPlugin.yamlError(new File(dir.toFile(), "missing.yml")));
+    @TempDir
+    Path dir;
+
+    private ConfigFile config() {
+        return ConfigFile.of(dir.toFile(), "config.yml", name -> getClass().getResourceAsStream("/" + name),
+                Logger.getLogger("test")).noDefaultsUnder("zones").build();
     }
 
     @Test
-    void aTypoIsReportedSoTheZonesAreKept(@TempDir Path dir) throws IOException {
-        Path bad = dir.resolve("bad.yml");
-        Files.writeString(bad, "zones:\n  mine:\n    world: hub\n   regen-seconds: [30\n");
-        assertNotNull(RoyalRegenPlugin.yamlError(bad.toFile()));
+    void optionsDeletedFromAnExampleZoneStayDeleted() throws Exception {
+        Files.writeString(dir.resolve("config.yml"), "zones:\n  example-mine:\n    world: hub\n");
+        ConfigFile config = config();
+        config.load();
+        assertNull(config.yaml().getString("zones.example-mine.placeholder"));
+        assertNull(config.yaml().getConfigurationSection("zones.example-mine.min"));
+        assertFalse(config.yaml().isConfigurationSection("zones.example-farm"));
+        assertEquals(250, config.yaml().getInt("felling.limit"));      // settings still have defaults
+    }
+
+    @Test
+    void aBrokenFileKeepsTheZonesThatAreLoaded() throws Exception {
+        Files.writeString(dir.resolve("config.yml"), "zones:\n  a:\n    world: hub\n");
+        ConfigFile config = config();
+        config.load();
+        Files.writeString(dir.resolve("config.yml"), "zones:\n  a:\n\tworld: hub\n");
+        ConfigFile.Reload reload = config.reload();
+        assertFalse(reload.ok());
+        assertTrue(reload.problem().contains("line 3"), reload.problem());
+        assertEquals("hub", config.yaml().getString("zones.a.world"));
+    }
+
+    @Test
+    void theWorldsABrokenFileNamesAreFound() throws Exception {
+        Path broken = dir.resolve("broken.yml");
+        Files.writeString(broken, "zones:\r\n  a:\r\n\tworld: hub # main\r\n    min: {x: 1\r\n  b:\r\n"
+                + "    world: \"Sky World\"\r\n    # world: old\r\n");
+        assertEquals(Set.of("Sky World", "hub"), RoyalRegenPlugin.worldsIn(broken.toFile()));
+        assertEquals(Set.of(), RoyalRegenPlugin.worldsIn(dir.resolve("missing.yml").toFile()));
     }
 }

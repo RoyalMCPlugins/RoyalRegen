@@ -1,16 +1,32 @@
 package com.mystipixel.royalregen;
 
+import com.mystipixel.royalcommon.config.BadYamlException;
+import com.mystipixel.royalcommon.config.ConfigFile;
+import com.mystipixel.royalcommon.config.Yaml;
+import com.mystipixel.royalcommon.util.StartupLock;
 import com.mystipixel.royalregen.command.RoyalRegenCommand;
 import com.mystipixel.royalregen.message.MessageManager;
+import com.mystipixel.royalregen.util.DataFiles;
 import org.bstats.bukkit.Metrics;
 import org.bstats.charts.SimplePie;
 import org.bukkit.Location;
+import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.file.FileConfiguration;
+import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.jetbrains.annotations.NotNull;
 
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Blocks in defined zones can be harvested and come back on a timer. Standalone: no dependency on
@@ -27,18 +43,26 @@ public final class RoyalRegenPlugin extends JavaPlugin {
     private MessageManager messages;
     private DiscoveryService discovery;
     private boolean overrideProtection;
+    private ConfigFile config;
+    private StartupLock lock;
+    // what getConfig() answers: config.yml, or its last working copy when it doesn't parse at startup
+    private YamlConfiguration active = new YamlConfiguration();
+    private String configProblem;
+    private Set<String> lockedWorlds = Set.of();
 
     @Override
     public void onEnable() {
-        saveDefaultConfig();
+        this.config = ConfigFile.of(this, "config.yml").noDefaultsUnder("zones").build();
+        this.lock = new StartupLock(this);
         this.messages = new MessageManager(this);
         this.regen = new RegenService(this);
         this.discovery = new DiscoveryService(this);
-        String configError = reloadZones();
+        loadAtStartup();
 
         RegenListener listener = new RegenListener(this);
         getServer().getPluginManager().registerEvents(listener, this);
         getServer().getPluginManager().registerEvents(new ZoneGuardListener(this, listener), this);
+        getServer().getPluginManager().registerEvents(new BrokenConfigListener(this), this);
 
         RoyalRegenCommand command = new RoyalRegenCommand(this);
         if (getCommand("royalregen") != null) {
@@ -51,21 +75,21 @@ public final class RoyalRegenPlugin extends JavaPlugin {
         getServer().getScheduler().runTaskTimer(this, regen::tick, 20L, 20L);
 
         // crash safety: recover what an unclean shutdown left, then write behind on change
-        java.io.File pendingFile = new java.io.File(getDataFolder(), "pending.yml");
+        java.io.File pendingFile = new File(getDataFolder(), "pending.yml");
         regen.loadPending(pendingFile);
         getServer().getScheduler().runTaskTimer(this, regen::savePendingIfDirty, 100L, 100L);
         getServer().getScheduler().runTaskTimer(this, discovery::save, 100L, 100L);
 
         setupMetrics();
 
-        if (configError != null) {
-            getLogger().severe("RoyalRegen enabled with NO zones because config.yml doesn't parse (see above)."
-                    + " Fix it and run /royalregen reload.");
-        } else if (zones.isEmpty()) {
+        if (configProblem != null && !lock.isLocked()) {
+            getLogger().severe("RoyalRegen enabled with " + zones.size() + " zone(s) from the last config that"
+                    + " worked. Fix config.yml and run /royalregen reload.");
+        } else if (zones.isEmpty() && !lock.isLocked()) {
             // the shipped config's zones are disabled examples
             getLogger().info("RoyalRegen enabled, no zones active yet. Set the corners of a zone in "
                     + "config.yml, flip enabled: true, then /royalregen reload.");
-        } else {
+        } else if (!lock.isLocked()) {
             getLogger().info("RoyalRegen enabled: " + zones.size() + " zone(s).");
         }
     }
@@ -100,43 +124,122 @@ public final class RoyalRegenPlugin extends JavaPlugin {
      * doesn't parse, neither is reloaded and the names of the broken files are returned; null on success.
      */
     public String reloadAll() {
-        java.util.List<String> broken = new java.util.ArrayList<>();
-        for (String name : java.util.List.of("config.yml", "messages.yml")) {
-            String error = yamlError(new java.io.File(getDataFolder(), name));
+        List<String> broken = new ArrayList<>();
+        for (String name : List.of("config.yml", "messages.yml")) {
+            String error = Yaml.problem(new File(getDataFolder(), name), name);
             if (error != null) {
                 broken.add(name);
-                getLogger().severe(name + " has an error, so nothing was reloaded; the " + zones.size()
-                        + " zone(s) already loaded stay as they were. Fix it and run /royalregen reload. " + error);
+                getLogger().severe(error + ". Nothing was reloaded; the " + zones.size()
+                        + " zone(s) already loaded stay as they were. Fix it and run /royalregen reload.");
             }
         }
         if (!broken.isEmpty()) {
             return String.join(", ", broken);
         }
         messages.reload();
-        return reloadZones();
+        return reloadZones() == null ? null : "config.yml";
     }
 
     /**
      * Re-read the zones. Invalid entries are skipped with a reason rather than being fatal. If config.yml
-     * itself doesn't parse, nothing changes: the zones already loaded stay protected and regenerating,
-     * and the YAML error is returned (and logged) instead of null.
+     * itself can't be read, nothing changes: the zones already loaded stay protected and regenerating, and
+     * the problem is returned (and logged) instead of null.
      */
     public String reloadZones() {
-        String error = yamlError(new java.io.File(getDataFolder(), "config.yml"));
-        if (error != null) {
-            getLogger().severe(zones.isEmpty() ? "config.yml has an error: " + error
-                    : "config.yml has an error, so it was not reloaded; the " + zones.size()
-                    + " zone(s) already loaded stay as they were. Fix it and run /royalregen reload. " + error);
-            return error;
+        ConfigFile.Reload reload = config.reload();
+        if (!reload.ok()) {
+            return reload.problem();
         }
-        reloadConfig();
+        useConfig();
+        return null;
+    }
+
+    // A config that doesn't parse must not leave the zones open: their protection is often switched off in
+    // favour of this plugin. So it runs on the last copy that worked, and without one it locks the worlds
+    // the broken file names.
+    private void loadAtStartup() {
+        try {
+            config.load();
+            useConfig();
+        } catch (BadYamlException broken) {
+            configProblem = broken.getMessage();
+            getLogger().severe(configProblem);
+            try {
+                if (lastGood().isFile()) {
+                    active = Yaml.parse(lastGood(), LAST_GOOD);
+                    readZones();
+                    return;
+                }
+            } catch (BadYamlException alsoBroken) {
+                getLogger().severe(alsoBroken.getMessage());
+            }
+            lockedWorlds = worldsIn(config.file());
+            lock.lock(configProblem + (lockedWorlds.isEmpty() ? "" : ". Nobody can build or break in "
+                    + String.join(", ", lockedWorlds)));
+        }
+    }
+
+    private void useConfig() {
+        active = config.yaml();
+        configProblem = null;
+        lockedWorlds = Set.of();
+        lock.unlock();
+        readZones();
+        try {
+            String text = Files.readString(config.file().toPath());
+            if (!lastGood().isFile() || !text.equals(Files.readString(lastGood().toPath()))) {
+                DataFiles.write(lastGood(), text);
+            }
+        } catch (IOException e) {
+            getLogger().warning("Could not keep a copy of the working config.yml: " + e.getMessage());
+        }
+    }
+
+    private static final String LAST_GOOD = "config.last-good.yml";
+
+    private File lastGood() {
+        return new File(getDataFolder(), LAST_GOOD);
+    }
+
+    private static final Pattern WORLD_LINE = Pattern.compile("(?m)^\\s+world:\\s*[\"']?([^\"'#\\r\\n]+)");
+
+    /** The worlds a config that doesn't parse mentions, as far as its text can tell. */
+    static Set<String> worldsIn(File file) {
+        Set<String> worlds = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        try {
+            Matcher m = WORLD_LINE.matcher(Files.readString(file.toPath()));
+            while (m.find()) {
+                worlds.add(m.group(1).strip());
+            }
+        } catch (IOException unreadable) {
+            return Set.of();
+        }
+        return worlds;
+    }
+
+    /** Why config.yml could not be used at startup, or null when it is in use. */
+    public String configProblem() {
+        return configProblem;
+    }
+
+    /** Whether this world is closed to building because its zones could not be read. */
+    boolean lockedDown(World world) {
+        return lockedWorlds.contains(world.getName());
+    }
+
+    @Override
+    public @NotNull FileConfiguration getConfig() {
+        return active;
+    }
+
+    private void readZones() {
         overrideProtection = getConfig().getBoolean("override-protection", false);
         zones.clear();
         index = ZoneIndex.of(List.of());
         ConfigurationSection section = getConfig().getConfigurationSection("zones");
         if (section == null) {
             getLogger().warning("No 'zones:' section in config.yml, nothing will regenerate.");
-            return null;
+            return;
         }
         String explosionSetting = getConfig().getString("explosions");
         Zone.Explosions explosions = Zone.Explosions.parse(explosionSetting, Zone.Explosions.PROTECT);
@@ -160,21 +263,6 @@ public final class RoyalRegenPlugin extends JavaPlugin {
         String warning = overrideIgnoredWarning(overrideProtection, zones);
         if (warning != null) {
             getLogger().warning(warning);
-        }
-        return null;
-    }
-
-    /** The parse error in this YAML file, or null if it reads (or doesn't exist yet). */
-    static String yamlError(java.io.File file) {
-        if (!file.isFile()) {
-            return null;
-        }
-        try {
-            new org.bukkit.configuration.file.YamlConfiguration().load(file);
-            return null;
-        } catch (org.bukkit.configuration.InvalidConfigurationException | java.io.IOException e) {
-            String message = e.getMessage();
-            return message == null ? e.getClass().getSimpleName() : message.strip();
         }
     }
 
