@@ -7,6 +7,9 @@ prefix: ""
 # Shown when a crop is broken before it has grown.
 not-grown: "&7That isn't ready to harvest yet."
 
+# Shown when breaking something that was harvested and is waiting to return.
+still-growing: "&7This was just harvested. It's back in &f%seconds%s&7."
+
 # Shown when breaking something in a zone that isn't on its harvest list. %zone% is
 # the zone's display-name. A zone can set its own with 'deny-message:' in config.yml.
 not-harvestable: "&cYou can't break that here."

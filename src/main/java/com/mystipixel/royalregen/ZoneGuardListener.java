@@ -111,6 +111,7 @@ public final class ZoneGuardListener implements Listener {
             // records the block first; it was taken out of the blast list, so setting it to air
             // ourselves is what keeps it from dropping
             plugin.regen().harvest(block, rule.regenMillis(), rule.placeholder());
+            regen.recordAttached(block);
             block.setType(Material.AIR, false);
         }
     }

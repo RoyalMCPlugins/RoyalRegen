@@ -118,4 +118,27 @@ class RestoreOrderTest {
         Map<Spot, Material> due = Map.of(at(60), Material.WEEPING_VINES);
         assertEquals(List.of(at(60)), RegenService.restoreOrder(due, Set.of(at(59), at(60))::contains));
     }
+
+    @Test
+    void anAdminsEditDropsTheRestOfThePlantThatStoodOnIt() {
+        Map<Spot, Material> pending = new LinkedHashMap<>();
+        pending.put(at(64), Material.SUGAR_CANE);
+        pending.put(at(65), Material.SUGAR_CANE);
+        pending.put(at(66), Material.SUGAR_CANE);
+        pending.put(at(67), Material.STONE);
+        assertEquals(true, RegenService.forget(pending, at(64), type -> type, type -> null));
+        assertEquals(Set.of(at(67)), pending.keySet());
+    }
+
+    @Test
+    void anAdminsEditDropsTheVineBelowButNotWhatStandsOnIt() {
+        Map<Spot, Material> pending = new LinkedHashMap<>();
+        pending.put(at(63), Material.WEEPING_VINES);
+        pending.put(at(64), Material.WEEPING_VINES_PLANT);
+        pending.put(at(66), Material.STONE);
+        // the ceiling itself was not pending, the admin just built there
+        assertEquals(true, RegenService.forget(pending, at(65), type -> type, type -> null));
+        assertEquals(Set.of(at(66)), pending.keySet());
+        assertEquals(false, RegenService.forget(pending, at(65), type -> type, type -> null));
+    }
 }

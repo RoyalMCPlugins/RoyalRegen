@@ -4,20 +4,25 @@ import com.destroystokyo.paper.event.block.BlockDestroyEvent;
 import io.papermc.paper.event.block.PlayerShearBlockEvent;
 import io.papermc.paper.event.player.PlayerItemFrameChangeEvent;
 import org.bukkit.GameMode;
+import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Tag;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
+import org.bukkit.block.BlockState;
 import org.bukkit.block.BrushableBlock;
+import org.bukkit.block.TileState;
 import org.bukkit.block.data.Ageable;
 import org.bukkit.block.data.Bisected;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Brushable;
+import org.bukkit.block.data.MultipleFacing;
+import org.bukkit.block.data.Rail;
 import org.bukkit.block.data.type.Bed;
+import org.bukkit.block.data.type.CaveVinesPlant;
 import org.bukkit.block.data.type.Stairs;
 import org.bukkit.block.data.type.TrapDoor;
-import org.bukkit.Location;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
@@ -25,6 +30,7 @@ import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
 import org.bukkit.event.Cancellable;
+import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -32,18 +38,20 @@ import org.bukkit.event.block.Action;
 import org.bukkit.event.block.BlockBreakEvent;
 import org.bukkit.event.block.BlockDropItemEvent;
 import org.bukkit.event.block.BlockFadeEvent;
+import org.bukkit.event.block.BlockMultiPlaceEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.block.LeavesDecayEvent;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
+import org.bukkit.event.entity.EntityDamageEvent;
 import org.bukkit.event.entity.EntityInteractEvent;
 import org.bukkit.event.entity.EntityPlaceEvent;
 import org.bukkit.event.hanging.HangingBreakByEntityEvent;
 import org.bukkit.event.hanging.HangingBreakEvent;
 import org.bukkit.event.hanging.HangingPlaceEvent;
+import org.bukkit.event.player.PlayerArmorStandManipulateEvent;
 import org.bukkit.event.player.PlayerBucketEmptyEvent;
 import org.bukkit.event.player.PlayerBucketEvent;
-import org.bukkit.event.player.PlayerArmorStandManipulateEvent;
 import org.bukkit.event.player.PlayerBucketFillEvent;
 import org.bukkit.event.player.PlayerHarvestBlockEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
@@ -54,17 +62,19 @@ import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.event.vehicle.VehicleMoveEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
-
 import org.bukkit.scheduler.BukkitRunnable;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ThreadLocalRandom;
 
 // Inside a zone this plugin allows the listed blocks and denies everything else. With
@@ -102,8 +112,6 @@ public final class RegenListener implements Listener {
     private Block treeCheckBlock;
     private int treeCheckTick;
     private boolean treeCheckResult;
-    // the tick an editor last broke or placed in a zone; pops in that tick are theirs
-    private int editorEditTick = -1;
 
     public RegenListener(RoyalRegenPlugin plugin) {
         this.plugin = plugin;
@@ -132,6 +140,7 @@ public final class RegenListener implements Listener {
         }
         if (plugin.regen().isPending(block)) {
             event.setCancelled(true);
+            waiting(player, block);
             return;
         }
         if (rule.brush() != null) {
@@ -202,6 +211,14 @@ public final class RegenListener implements Listener {
     private void tell(Player player, String key, String... replacements) {
         if (!felling) {
             plugin.messages().send(player, key, replacements);
+        }
+    }
+
+    private void waiting(Player player, Block block) {
+        if (!felling && notice(player)) {
+            long left = plugin.regen().dueAt(block) - System.currentTimeMillis();
+            plugin.messages().send(player, "still-growing", "%seconds%",
+                    String.valueOf(Math.max(1, (left + 999) / 1000)));
         }
     }
 
@@ -351,17 +368,13 @@ public final class RegenListener implements Listener {
         Player player = event.getPlayer();
         if (editing(player)) {
             // the admin is changing the zone: a pending restore here would undo their edit
-            if (!event.isCancelled()) {
-                plugin.regen().forget(block);
-                editorEditTick = plugin.getServer().getCurrentTick();
-            }
             return;
         }
         Zone.Rule rule = zone.rule(block.getType());
         if (rule == null) {
             return;
         }
-        if (plugin.regen().isPending(block)) {
+        if (plugin.regen().isPending(block) || rule.brush() != null) {
             return;
         }
         if (rule.requireMature() && !isMature(block)) {
@@ -372,21 +385,46 @@ public final class RegenListener implements Listener {
         }
 
         event.setCancelled(false);
+        // Keep vanilla drops unless a list is configured: suppressing them stops BlockDropItemEvent
+        // firing, which silently disables Fortune, telekinesis and drop multipliers.
+        if (!rule.drops().isEmpty()) {
+            event.setDropItems(false);
+        }
+        harvests.put(event, new Harvest(zone, rule));
+    }
 
+    // What onBreak allowed is only recorded and paid out here, once no plugin can still cancel the break.
+    // Keyed by the event itself, since a listener in between may break other blocks for the player.
+    // MONITOR always takes the entry out, cancelled or not.
+    private final Map<BlockBreakEvent, Harvest> harvests = new IdentityHashMap<>();
+
+    private record Harvest(Zone zone, Zone.Rule rule) {
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onBreakDone(BlockBreakEvent event) {
+        Harvest harvest = harvests.remove(event);
+        if (event.isCancelled()) {
+            return;
+        }
+        Block block = event.getBlock();
+        if (harvest == null) {
+            // the admin is changing the zone: a pending restore here would undo their edit
+            if (editing(event.getPlayer()) && plugin.zoneAt(block) != null) {
+                edited(block);
+            }
+            return;
+        }
+        Zone zone = harvest.zone();
+        Zone.Rule rule = harvest.rule();
         plugin.regen().harvest(block, rule.regenMillis(), rule.placeholder());
         harvestOtherHalf(zone, block, rule.regenMillis());
         harvestStackAbove(zone, block, rule.regenMillis());
+        recordAttached(block);
 
         if (rule.fell() && !felling) {
-            fellTree(player, zone, block);
+            fellTree(event.getPlayer(), zone, block);
         }
-        // Keep vanilla drops unless a list is configured: suppressing them stops BlockDropItemEvent
-        // firing, which silently disables Fortune, telekinesis and drop multipliers.
-        if (rule.drops().isEmpty()) {
-            return;
-        }
-
-        event.setDropItems(false);
         for (ItemStack drop : rule.drops()) {
             block.getWorld().dropItemNaturally(block.getLocation().add(0.5, 0.2, 0.5), drop.clone());
         }
@@ -499,43 +537,154 @@ public final class RegenListener implements Listener {
         return MULTI_BLOCK.contains(type) || name.endsWith("_BED") || name.endsWith("_DOOR");
     }
 
-    // Breaking the top of a tall flower clears the bottom without any event, so record the other half here.
-    // Breaking the bottom pops the top, which onPhysicsPop would catch, but it is recorded here too so both
-    // halves share one timer for certain.
+    // Tall flowers, doors and beds: taking one half takes the other, so both share one timer.
     private void harvestOtherHalf(Zone zone, Block block, long regenMillis) {
-        if (!(block.getBlockData() instanceof Bisected half) || block.getBlockData() instanceof Stairs
-                || block.getBlockData() instanceof TrapDoor) {
+        BlockData data = block.getBlockData();
+        BlockFace towards;
+        if (data instanceof Bed bed) {
+            towards = bed.getPart() == Bed.Part.HEAD ? bed.getFacing().getOppositeFace() : bed.getFacing();
+        } else if (data instanceof Bisected half && !(data instanceof Stairs) && !(data instanceof TrapDoor)) {
+            towards = half.getHalf() == Bisected.Half.TOP ? BlockFace.DOWN : BlockFace.UP;
+        } else {
             return;
         }
-        Block other = block.getRelative(half.getHalf() == Bisected.Half.TOP ? BlockFace.DOWN : BlockFace.UP);
+        Block other = block.getRelative(towards);
         if (other.getType() == block.getType() && zone.contains(other)) {
             plugin.regen().harvest(other, regenMillis);
         }
     }
 
     /**
-     * Something next to a harvested block lost its support: a torch, rail, lantern or painting's wall, a
-     * vine below a cut one, cocoa on a felled log, the top of a tall flower. Vanilla destroys it with no
-     * break event, so it never came back. It is recorded with the timer of the pending block beside it, so
-     * both return together, and an unlisted one drops nothing (it is coming back). Pops with no pending
-     * neighbour are left alone: those come from an admin's edit or from outside the zone.
+     * Vanilla takes these away (or a side of them) without any event when the block they are on goes, so
+     * they are recorded here, before that happens. Rails, redstone dust, repeaters and comparators are
+     * lifted off, without a drop unless they are listed. Vines, glow lichen and the like only lose the
+     * side that was on this block, and get it back.
+     */
+    void recordAttached(Block block) {
+        long due = plugin.regen().dueAt(block);
+        if (due < 0) {
+            return;
+        }
+        for (BlockFace face : SIDES_AND_TOP_AND_BOTTOM) {
+            Block next = block.getRelative(face);
+            Material type = next.getType();
+            boolean lifted = popsSilently(type) && restsOn(next.getBlockData(), face);
+            boolean loosened = MULTI_FACE.contains(type) && next.getBlockData() instanceof MultipleFacing faces
+                    && faces.hasFace(face.getOppositeFace());
+            if (!lifted && !loosened) {
+                continue;
+            }
+            Zone zone = plugin.zoneAt(next);
+            if (zone == null || plugin.regen().isPending(next)) {
+                continue;
+            }
+            plugin.regen().harvestUntil(next, due);
+            if (lifted && zone.rule(type) == null) {
+                next.setType(Material.AIR, false);
+            }
+        }
+    }
+
+    private static final BlockFace[] SIDES_AND_TOP_AND_BOTTOM = {BlockFace.UP, BlockFace.NORTH, BlockFace.SOUTH,
+            BlockFace.EAST, BlockFace.WEST, BlockFace.DOWN};
+
+    // each side of these clings to its own neighbour
+    private static final Set<Material> MULTI_FACE = EnumSet.of(Material.VINE, Material.GLOW_LICHEN,
+            Material.SCULK_VEIN, Material.RESIN_CLUMP);
+
+    static boolean popsSilently(Material type) {
+        return switch (type) {
+            case RAIL, POWERED_RAIL, DETECTOR_RAIL, ACTIVATOR_RAIL, REDSTONE_WIRE, REPEATER, COMPARATOR -> true;
+            default -> false;
+        };
+    }
+
+    /** Whether a rail or redstone part {@code from} this side of a block loses its support with it. */
+    static boolean restsOn(BlockData data, BlockFace from) {
+        if (from == BlockFace.UP) {
+            return true;
+        }
+        // a sloped rail also leans on the block it climbs
+        return data instanceof Rail rail && switch (rail.getShape()) {
+            case ASCENDING_NORTH -> from == BlockFace.SOUTH;
+            case ASCENDING_SOUTH -> from == BlockFace.NORTH;
+            case ASCENDING_EAST -> from == BlockFace.WEST;
+            case ASCENDING_WEST -> from == BlockFace.EAST;
+            default -> false;
+        };
+    }
+
+    /**
+     * Something next to a harvested block lost its support: a torch, lantern or sign, a vine below a cut
+     * one, cocoa on a felled log. Vanilla destroys it with no break event, so it never came back.
+     * An unlisted one simply stays where it is until its block returns, which also keeps what a sign or
+     * banner says. A listed one that could have been harvested is: it drops, and returns together with
+     * the block beside it. Only unsupported blocks beside a pending one count, so commands and an admin's
+     * own edits work as usual.
      */
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPhysicsPop(BlockDestroyEvent event) {
         Block block = event.getBlock();
         Zone zone = plugin.zoneAt(block);
-        if (zone == null || plugin.regen().isPending(block) || block.getType().isAir()
-                || plugin.getServer().getCurrentTick() == editorEditTick) {
-            return;                                 // an admin's edit pops things as vanilla does
+        if (zone == null) {
+            return;
         }
+        BlockData data = block.getBlockData();
         long due = plugin.regen().latestNeighbourDue(block);
-        if (due < 0) {
+        if (due < 0 || data.isSupported(block)) {
+            return;
+        }
+        if (touchesEdit(block)) {
+            edited(block);                          // the next piece of the column follows it
+            return;
+        }
+        if (plugin.regen().isPending(block)) {
+            // A piece of the harvested column drops as vanilla does. A seedling standing in for a crop
+            // doesn't, nor an unlisted vine or lichen that lost its last side.
+            if (!plugin.regen().isOriginal(block, data)
+                    || MULTI_FACE.contains(block.getType()) && zone.rule(block.getType()) == null) {
+                event.setWillDrop(false);
+            }
+            plugin.regen().delay(block, due);       // not before the block it hangs on
+            return;
+        }
+        Zone.Rule rule = zone.rule(block.getType());
+        if (rule == null || rule.requireMature() && !isMature(block)
+                || block.getState(false) instanceof TileState) {
+            event.setCancelled(true);
             return;
         }
         plugin.regen().harvestUntil(block, due);
-        if (zone.rule(block.getType()) == null) {
+        if (!rule.drops().isEmpty()) {
             event.setWillDrop(false);
         }
+    }
+
+    // Where editors just broke or placed something, with the tick. What pops off those spots is part of
+    // their edit; columns pop one piece a tick, so an entry outlives its own tick.
+    private final Map<Block, Integer> edits = new HashMap<>();
+
+    private void edited(Block block) {
+        int now = plugin.getServer().getCurrentTick();
+        edits.values().removeIf(tick -> now - tick > EDIT_TICKS);
+        edits.put(block, now);
+        plugin.regen().forget(block);
+    }
+
+    private static final int EDIT_TICKS = 3;
+
+    private boolean touchesEdit(Block block) {
+        if (edits.isEmpty()) {
+            return false;
+        }
+        int now = plugin.getServer().getCurrentTick();
+        for (BlockFace face : SIDES_AND_TOP_AND_BOTTOM) {
+            Integer tick = edits.get(block.getRelative(face));
+            if (tick != null && now - tick <= EDIT_TICKS) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // the blocks above pop on physics without an event, so record them here or only one comes back
@@ -551,40 +700,70 @@ public final class RegenListener implements Listener {
     }
 
     /**
-     * Picking sweet berries or glow berries by right-click is a harvest that never breaks the block. Unlisted
-     * or still-waiting plants are refused. A listed ripe one is recorded as it is now and comes back ripe on
-     * its timer; a configured {@code drops:} list replaces the berries.
+     * Picking sweet berries or glow berries by right-click is a harvest that never breaks the block. Unlisted,
+     * unripe or still-waiting plants are refused, at LOWEST for the same reason as onBreakDeny.
      */
-    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-    public void onPick(PlayerHarvestBlockEvent event) {
+    @EventHandler(priority = EventPriority.LOWEST, ignoreCancelled = true)
+    public void onPickDeny(PlayerHarvestBlockEvent event) {
         Block block = event.getHarvestedBlock();
         Zone zone = plugin.zoneAt(block);
         Player player = event.getPlayer();
         if (zone == null || editing(player)) {
             return;
         }
-        Zone.Rule rule = zone.rule(block.getType());
+        Zone.Rule rule = pickRule(zone, block.getType());
         if (rule == null) {
             event.setCancelled(true);
             refuse(player, zone);
-            return;
-        }
-        if (plugin.regen().isPending(block)) {
+        } else if (plugin.regen().isPending(block)) {
             event.setCancelled(true);
-            return;
-        }
-        if (rule.requireMature() && !isMature(block)) {
+            waiting(player, block);
+        } else if (rule.requireMature() && !pickable(block)) {
             event.setCancelled(true);
             tell(player, "not-grown");
-            return;
         }
-        plugin.regen().harvest(block, rule.regenMillis());
-        if (!rule.drops().isEmpty()) {
+    }
+
+    // a configured drops: list replaces the berries, as it does for a break
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onPick(PlayerHarvestBlockEvent event) {
+        Zone zone = plugin.zoneAt(event.getHarvestedBlock());
+        Zone.Rule rule = zone == null || editing(event.getPlayer()) ? null
+                : pickRule(zone, event.getHarvestedBlock().getType());
+        if (rule != null && !rule.drops().isEmpty()) {
             event.getItemsHarvested().clear();
             for (ItemStack drop : rule.drops()) {
                 event.getItemsHarvested().add(drop.clone());
             }
         }
+    }
+
+    // recorded as it is now, so it comes back ripe
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPickDone(PlayerHarvestBlockEvent event) {
+        Block block = event.getHarvestedBlock();
+        Zone zone = plugin.zoneAt(block);
+        Zone.Rule rule = zone == null || editing(event.getPlayer()) ? null : pickRule(zone, block.getType());
+        if (rule != null) {
+            plugin.regen().harvest(block, rule.regenMillis());
+        }
+    }
+
+    // a glow-berry vine is two block types, the tip and the rest; listing either allows picking both
+    private static Zone.Rule pickRule(Zone zone, Material type) {
+        Zone.Rule rule = zone.rule(type);
+        if (rule == null && type == Material.CAVE_VINES_PLANT) {
+            return zone.rule(Material.CAVE_VINES);
+        }
+        if (rule == null && type == Material.CAVE_VINES) {
+            return zone.rule(Material.CAVE_VINES_PLANT);
+        }
+        return rule;
+    }
+
+    // a vine's age is how far it still grows, not ripeness; it can only be picked with berries on it
+    private static boolean pickable(Block block) {
+        return block.getBlockData() instanceof CaveVinesPlant || isMature(block);
     }
 
     // Brushing a suspicious block without a brush rule turned it into plain sand for good. Each dust stage
@@ -611,10 +790,47 @@ public final class RegenListener implements Listener {
         }
     }
 
+    // Stripping a log, making a path, waxing or scraping copper: a tool turning a block into another one is
+    // not a break, so nothing would ever turn it back. A block only changing state (berries picked, a
+    // dripleaf tilting) keeps its material and is left alone.
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onToolChange(EntityChangeBlockEvent event) {
+        if (!(event.getEntity() instanceof Player player) || event.getTo() == event.getBlock().getType()
+                || event.getBlock().getBlockData() instanceof Brushable
+                || editing(player) || plugin.zoneAt(event.getBlock()) == null) {
+            return;
+        }
+        event.setCancelled(true);
+        if (notice(player)) {
+            plugin.messages().send(player, "no-building");
+        }
+    }
+
+    // tilling has no block event of its own to refuse
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onTill(PlayerInteractEvent event) {
+        Block block = event.getClickedBlock();
+        if (event.getAction() != Action.RIGHT_CLICK_BLOCK || block == null || event.getItem() == null
+                || !Tag.ITEMS_HOES.isTagged(event.getItem().getType()) || !tillable(block.getType())
+                || editing(event.getPlayer()) || plugin.zoneAt(block) == null) {
+            return;
+        }
+        event.setUseItemInHand(Event.Result.DENY);
+    }
+
+    static boolean tillable(Material type) {
+        return switch (type) {
+            case DIRT, GRASS_BLOCK, DIRT_PATH, COARSE_DIRT, ROOTED_DIRT -> true;
+            default -> false;
+        };
+    }
+
     // shears carve pumpkins (and drop seeds) in place, without a break
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onShearBlock(PlayerShearBlockEvent event) {
-        if (!editing(event.getPlayer()) && plugin.zoneAt(event.getBlock()) != null) {
+        // shearing a beehive leaves the hive as it was
+        if (event.getBlock().getType() == Material.PUMPKIN && !editing(event.getPlayer())
+                && plugin.zoneAt(event.getBlock()) != null) {
             event.setCancelled(true);
             plugin.messages().send(event.getPlayer(), "no-building");
         }
@@ -649,14 +865,17 @@ public final class RegenListener implements Listener {
         denyEntityEdit(event.getPlayer(), event.getRightClicked(), event);
     }
 
-    // hitting a frame knocks its item out; hitting an armour stand breaks it
+    // Hitting a frame knocks its item out and hitting an armour stand breaks it; blasts and fire do too.
+    // The void and /kill still work.
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
-    public void onDecorationHit(EntityDamageByEntityEvent event) {
+    public void onDecorationHit(EntityDamageEvent event) {
         Entity target = event.getEntity();
-        if (!(target instanceof ItemFrame) && !(target instanceof ArmorStand)) {
+        if (!(target instanceof ItemFrame) && !(target instanceof ArmorStand)
+                || event.getCause() == EntityDamageEvent.DamageCause.VOID
+                || event.getCause() == EntityDamageEvent.DamageCause.KILL) {
             return;
         }
-        Player player = responsible(event.getDamager());
+        Player player = event instanceof EntityDamageByEntityEvent hit ? responsible(hit.getDamager()) : null;
         if (player != null) {
             denyEntityEdit(player, target, event);
         } else if (plugin.zoneAt(target.getLocation()) != null) {
@@ -686,7 +905,7 @@ public final class RegenListener implements Listener {
     }
 
     // some refusals fire many times a second (each brush stage, each hit); say so once every 2 seconds
-    private final Map<java.util.UUID, Long> lastNotice = new java.util.HashMap<>();
+    private final Map<UUID, Long> lastNotice = new HashMap<>();
 
     private boolean notice(Player player) {
         long now = System.currentTimeMillis();
@@ -702,13 +921,26 @@ public final class RegenListener implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPlace(BlockPlaceEvent event) {
         if (editing(event.getPlayer())) {
-            plugin.regen().forget(event.getBlock());     // the admin's block stays
-            editorEditTick = plugin.getServer().getCurrentTick();
             return;
         }
         if (plugin.zoneAt(event.getBlock()) != null) {
             event.setCancelled(true);
             plugin.messages().send(event.getPlayer(), "no-building");
+        }
+    }
+
+    // the admin's block stays: a restore waiting on that spot would overwrite it
+    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    public void onPlaceDone(BlockPlaceEvent event) {
+        if (!editing(event.getPlayer())) {
+            return;
+        }
+        List<BlockState> replaced = event instanceof BlockMultiPlaceEvent multi
+                ? multi.getReplacedBlockStates() : List.of(event.getBlockReplacedState());
+        for (BlockState state : replaced) {
+            if (plugin.zoneAt(state.getBlock()) != null) {
+                edited(state.getBlock());
+            }
         }
     }
 

@@ -203,18 +203,21 @@ burns, no portal can be lit (except by players in creative or with
 `royalregen.bypass`), endermen, sheep, villagers and falling blocks change nothing, and so on,
 everywhere in that world.
 
-**Whole plants and what hangs on a block come back with it.** A sugar cane, cactus, bamboo or kelp column
-returns from the bottom up, never floating over a gap. Breaking either half of a tall flower records both
-halves, and cutting a weeping or glow-berry vine records the pieces below it. Torches, lanterns, rails,
-glow lichen, cocoa and anything else that falls off a harvested block are taken back with it, drop
-nothing (unless they are listed themselves), and return on the same timer. Chorus and pointed dripstone
-only bring back the broken piece, so the plugin warns if you list them.
+**Whole plants come back whole.** A sugar cane, cactus, bamboo or kelp column returns from the bottom up,
+never floating over a gap. Breaking either half of a tall flower records both, and cutting a weeping or
+glow-berry vine records the pieces below it.
+
+**Mining a block doesn't strip what is attached to it.** Torches, lanterns, signs and anything else that
+isn't listed stay in place until the block behind them returns. Rails and redstone parts are lifted off
+without a drop and return with it. A listed plant such as ripe cocoa on a felled log drops as usual and
+returns with the log.
 
 **Berries picked by hand regrow too.** Right-clicking a listed sweet berry bush or glow-berry vine is a
 harvest: it comes back ripe on its timer. Unlisted ones can't be picked in a zone.
 
 **Decorations stay.** Item frames, paintings and armour stands in a zone can't be broken, emptied, filled
-or turned except by editors, and shears can't carve a zone's pumpkins.
+or turned except by editors. Tools can't change a zone's blocks either: no stripping, tilling, path making,
+waxing or carving pumpkins.
 
 **Admins' edits stick.** When a creative or `royalregen.bypass` player breaks or places a block on a spot
 that is waiting to return, that restore is dropped, so it can't overwrite the new build. To deal with a
