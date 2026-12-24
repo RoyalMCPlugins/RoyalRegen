@@ -191,6 +191,12 @@ public final class RegenService {
         return at == null ? -1 : at.dueAt();
     }
 
+    /** What will be restored here, or null when nothing is pending. */
+    BlockData original(Block block) {
+        Pending at = pending.get(Spot.of(block));
+        return at == null ? null : at.original();
+    }
+
     /** Whether {@code data} is what will be restored here, rather than something standing in for it. */
     boolean isOriginal(Block block, BlockData data) {
         Pending at = pending.get(Spot.of(block));
@@ -359,7 +365,7 @@ public final class RegenService {
                 continue;
             }
             Spot below = at.below();
-            if (STACKED.contains(type) && pending.test(below) && !order.contains(below)) {
+            if (standsOnBelow(type) && pending.test(below) && !order.contains(below)) {
                 continue;
             }
             order.add(at);
@@ -378,9 +384,14 @@ public final class RegenService {
         return List.copyOf(order);
     }
 
+    // vanilla drops a rail or redstone part over a gap for good, on the next change beside it
+    private static boolean standsOnBelow(Material type) {
+        return STACKED.contains(type) || RegenListener.popsSilently(type);
+    }
+
     // whether the block this plant grows on (or hangs from) is still waiting to return
     static boolean waitsForSupport(Spot at, Material type, Predicate<Spot> pending) {
-        if (STACKED.contains(type)) {
+        if (standsOnBelow(type)) {
             return pending.test(at.below());
         }
         return HANGING.contains(type) && pending.test(at.above());
@@ -481,8 +492,8 @@ public final class RegenService {
         }
         if (queued > 0) {
             dirty = true;
-            plugin.getLogger().info("Recovered " + queued + " pending restore(s) from an unclean "
-                    + "shutdown; they return on their timers (or immediately if already due).");
+            plugin.getLogger().info("Recovered " + queued + " pending restore(s) from the last "
+                    + "run; they return on their timers (or immediately if already due).");
         }
         if (!missingWorlds.isEmpty()) {
             plugin.getLogger().info("Some recovered restores are in worlds that aren't loaded yet "

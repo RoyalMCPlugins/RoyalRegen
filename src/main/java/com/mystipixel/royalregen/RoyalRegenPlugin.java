@@ -11,7 +11,6 @@ import com.mystipixel.royalregen.util.DataFiles;
 import org.bstats.bukkit.Metrics;
 import org.bstats.charts.SimplePie;
 import org.bukkit.Location;
-import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
@@ -21,6 +20,7 @@ import org.jetbrains.annotations.NotNull;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
@@ -38,8 +38,9 @@ public final class RoyalRegenPlugin extends JavaPlugin {
     // identifies the plugin's bStats project, so it is not configurable
     private static final int BSTATS_PLUGIN_ID = 33889;
 
-    private final List<Zone> zones = new ArrayList<>();
-    private ZoneIndex index = ZoneIndex.of(List.of());
+    // replaced as a whole, never changed in place: other plugins may ask from another thread
+    private volatile List<Zone> zones = List.of();
+    private volatile ZoneIndex index = ZoneIndex.of(List.of());
     private RegenService regen;
     private MessageManager messages;
     private DiscoveryService discovery;
@@ -49,7 +50,6 @@ public final class RoyalRegenPlugin extends JavaPlugin {
     // what getConfig() answers: config.yml, or its last working copy when it doesn't parse at startup
     private YamlConfiguration active = new YamlConfiguration();
     private String configProblem;
-    private Set<String> lockedWorlds = Set.of();
 
     @Override
     public void onEnable() {
@@ -130,7 +130,9 @@ public final class RoyalRegenPlugin extends JavaPlugin {
     public String reloadAll() {
         List<String> broken = new ArrayList<>();
         for (String name : List.of("config.yml", "messages.yml")) {
-            String error = Yaml.problem(new File(getDataFolder(), name), name);
+            File file = new File(getDataFolder(), name);
+            String error = name.equals("config.yml") && file.length() == 0 ? "config.yml is missing or empty"
+                    : Yaml.problem(file, name);
             if (error != null) {
                 broken.add(name);
                 getLogger().severe(error + ". Nothing was reloaded; the " + zones.size()
@@ -150,6 +152,10 @@ public final class RoyalRegenPlugin extends JavaPlugin {
      * the problem is returned (and logged) instead of null.
      */
     public String reloadZones() {
+        // reload() would take a missing file for a new install, and open every zone
+        if (!config.file().isFile()) {
+            return "config.yml is missing";
+        }
         ConfigFile.Reload reload = config.reload();
         if (!reload.ok()) {
             return reload.problem();
@@ -177,26 +183,33 @@ public final class RoyalRegenPlugin extends JavaPlugin {
             } catch (BadYamlException alsoBroken) {
                 getLogger().severe(alsoBroken.getMessage());
             }
-            lockedWorlds = worldsIn(config.file());
-            lock.lock(configProblem + (lockedWorlds.isEmpty() ? "" : ". Nobody can build or break in "
-                    + String.join(", ", lockedWorlds)));
+            Set<String> worlds = worldsIn(config.file());
+            lock.lock(configProblem + (worlds.isEmpty()
+                    ? ". It names no world either, so NOTHING is protected until it is fixed"
+                    : ". Nobody can build or break in " + String.join(", ", worlds)));
+            zones = worlds.stream().map(Zone::closed).toList();
+            index = ZoneIndex.of(zones);
         }
     }
 
     private void useConfig() {
         active = config.yaml();
         configProblem = null;
-        lockedWorlds = Set.of();
         lock.unlock();
         readZones();
         try {
-            String text = Files.readString(config.file().toPath());
-            if (!lastGood().isFile() || !text.equals(Files.readString(lastGood().toPath()))) {
+            String text = read(config.file());
+            if (!lastGood().isFile() || !text.equals(read(lastGood()))) {
                 DataFiles.write(lastGood(), text);
             }
         } catch (IOException e) {
             getLogger().warning("Could not keep a copy of the working config.yml: " + e.getMessage());
         }
+    }
+
+    // Files.readString refuses a file that isn't valid UTF-8, which Bukkit loads happily
+    private static String read(File file) throws IOException {
+        return new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
     }
 
     private static final String LAST_GOOD = "config.last-good.yml";
@@ -205,13 +218,14 @@ public final class RoyalRegenPlugin extends JavaPlugin {
         return new File(getDataFolder(), LAST_GOOD);
     }
 
-    private static final Pattern WORLD_LINE = Pattern.compile("(?m)^\\s+world:\\s*[\"']?([^\"'#\\r\\n]+)");
+    private static final Pattern COMMENT = Pattern.compile("(?m)(^|\\s)#.*$");
+    private static final Pattern WORLD = Pattern.compile("(?m)[\\s{,][\"']?world[\"']?:\\s*[\"']?([^\"',}\\r\\n]+)");
 
     /** The worlds a config that doesn't parse mentions, as far as its text can tell. */
     static Set<String> worldsIn(File file) {
         Set<String> worlds = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         try {
-            Matcher m = WORLD_LINE.matcher(Files.readString(file.toPath()));
+            Matcher m = WORLD.matcher(COMMENT.matcher(read(file)).replaceAll(""));
             while (m.find()) {
                 worlds.add(m.group(1).strip());
             }
@@ -226,11 +240,6 @@ public final class RoyalRegenPlugin extends JavaPlugin {
         return configProblem;
     }
 
-    /** Whether this world is closed to building because its zones could not be read. */
-    boolean lockedDown(World world) {
-        return lockedWorlds.contains(world.getName());
-    }
-
     @Override
     public @NotNull FileConfiguration getConfig() {
         return active;
@@ -238,10 +247,10 @@ public final class RoyalRegenPlugin extends JavaPlugin {
 
     private void readZones() {
         overrideProtection = getConfig().getBoolean("override-protection", false);
-        zones.clear();
-        index = ZoneIndex.of(List.of());
         ConfigurationSection section = getConfig().getConfigurationSection("zones");
         if (section == null) {
+            zones = List.of();
+            index = ZoneIndex.of(zones);
             getLogger().warning("No 'zones:' section in config.yml, nothing will regenerate.");
             return;
         }
@@ -253,6 +262,7 @@ public final class RoyalRegenPlugin extends JavaPlugin {
         }
         Zone.Defaults defaults = new Zone.Defaults(messages.get("zone-defaults.display-name"),
                 messages.get("zone-defaults.discovery-title"), messages.get("zone-defaults.discovery-subtitle"));
+        List<Zone> loaded = new ArrayList<>();
         for (String id : section.getKeys(false)) {
             ConfigurationSection entry = section.getConfigurationSection(id);
             if (entry == null || !entry.getBoolean("enabled", true)) {
@@ -260,9 +270,10 @@ public final class RoyalRegenPlugin extends JavaPlugin {
             }
             Zone zone = Zone.load(id, entry, defaults, explosions, getLogger());
             if (zone != null) {
-                zones.add(zone);
+                loaded.add(zone);
             }
         }
+        zones = List.copyOf(loaded);
         index = ZoneIndex.of(zones);
         String warning = overrideIgnoredWarning(overrideProtection, zones);
         if (warning != null) {
@@ -299,7 +310,7 @@ public final class RoyalRegenPlugin extends JavaPlugin {
     }
 
     public List<Zone> zones() {
-        return java.util.Collections.unmodifiableList(zones);
+        return zones;
     }
 
     /** Whether a harvest the world's protection cancelled is revived. See {@link RegenListener}. */

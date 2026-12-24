@@ -53,6 +53,10 @@ class ReloadTest {
         Files.writeString(broken, "zones:\r\n  a:\r\n\tworld: hub # main\r\n    min: {x: 1\r\n  b:\r\n"
                 + "    world: \"Sky World\"\r\n    # world: old\r\n");
         assertEquals(Set.of("Sky World", "hub"), RoyalRegenPlugin.worldsIn(broken.toFile()));
+        // a flow section, a quoted key, and a byte that isn't UTF-8
+        Files.write(broken, "zones:\n  a: {world: hub, name: \u00e9}\n  b:\n    \"world\": mine\n   x\n"
+                .getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+        assertEquals(Set.of("hub", "mine"), RoyalRegenPlugin.worldsIn(broken.toFile()));
         assertEquals(Set.of(), RoyalRegenPlugin.worldsIn(dir.resolve("missing.yml").toFile()));
     }
 }

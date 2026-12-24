@@ -41,7 +41,7 @@ zone-defaults:
 # /royalregen admin command output (sent without the prefix).
 admin:
   # Told to admins as they join when config.yml could not be read at startup.
-  config-broken: "&cRoyalRegen could not read config.yml: &e%error%&c. It runs on the last config that worked, or keeps the zones' worlds closed to building. Fix it, then &e/royalregen reload&c."
+  config-broken: "&cRoyalRegen could not read config.yml: &e%error%&c. It runs on the last config that worked, or keeps the worlds it names closed to building. Fix it, then &e/royalregen reload&c."
   no-permission: "&cYou don't have permission to do that."
   help: "&cUsage: &e/%label% reload|status|wand|pos1|pos2|create|info|show|redefine|addblock|removeblock|restore|clear|delete|bypass"
   players-only: "&cOnly players can do that."

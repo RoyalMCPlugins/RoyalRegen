@@ -590,15 +590,23 @@ public final class RegenListener implements Listener {
         }
         for (BlockFace face : SIDES_AND_TOP_AND_BOTTOM) {
             Block next = block.getRelative(face);
-            Material type = next.getType();
-            boolean lifted = popsSilently(type) && restsOn(next.getBlockData(), face);
-            boolean joined = joinedTo(next.getBlockData(), face.getOppositeFace());
+            BlockData original = plugin.regen().original(next);
+            BlockData data = original != null ? original : next.getBlockData();
+            Material type = data.getMaterial();
+            boolean lifted = popsSilently(type) && restsOn(data, face);
+            boolean joined = joinedTo(data, face.getOppositeFace());
             if (!lifted && !joined) {
                 continue;
             }
             Zone zone = plugin.zoneAt(next);
-            if (zone == null || plugin.regen().isPending(next)
-                    || joined && !MULTI_FACE.contains(type) && zone.rule(type) != null) {
+            if (original != null) {
+                // held by two harvested blocks: back too early, it would lose the later one's side again
+                if (lifted || MULTI_FACE.contains(type)) {
+                    plugin.regen().delay(next, due);
+                }
+                continue;
+            }
+            if (zone == null || joined && !MULTI_FACE.contains(type) && zone.rule(type) != null) {
                 continue;                           // a listed fence can still be harvested meanwhile
             }
             plugin.regen().harvestUntil(next, due);
