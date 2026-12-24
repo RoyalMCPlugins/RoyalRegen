@@ -1,7 +1,6 @@
 package com.mystipixel.royalregen;
 
 import org.bukkit.ExplosionResult;
-import org.bukkit.GameMode;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -18,6 +17,7 @@ import org.bukkit.event.block.BlockExplodeEvent;
 import org.bukkit.event.block.BlockFertilizeEvent;
 import org.bukkit.event.block.BlockFormEvent;
 import org.bukkit.event.block.BlockFromToEvent;
+import org.bukkit.event.block.BlockGrowEvent;
 import org.bukkit.event.block.BlockIgniteEvent;
 import org.bukkit.event.block.BlockPistonExtendEvent;
 import org.bukkit.event.block.BlockPistonRetractEvent;
@@ -111,6 +111,7 @@ public final class ZoneGuardListener implements Listener {
             // records the block first; it was taken out of the blast list, so setting it to air
             // ourselves is what keeps it from dropping
             plugin.regen().harvest(block, rule.regenMillis(), rule.placeholder());
+            regen.recordAttached(block);
             block.setType(Material.AIR, false);
         }
     }
@@ -326,6 +327,14 @@ public final class ZoneGuardListener implements Listener {
         }
     }
 
+    // a crop ripening, or a stem putting a melon, where a block is still waiting to return
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onGrow(BlockGrowEvent event) {
+        if (plugin.regen().isPending(event.getBlock())) {
+            event.setCancelled(true);
+        }
+    }
+
     // Endermen, withers, ravagers, villagers farming, sheep eating grass, projectiles breaking pots and
     // chorus, and sand or gravel falling (it stays put rather than leave a hole that never refills).
     // A player's own change (brushing) is RegenListener's.
@@ -365,6 +374,6 @@ public final class ZoneGuardListener implements Listener {
     }
 
     private static boolean editing(Player player) {
-        return player.getGameMode() == GameMode.CREATIVE || player.hasPermission(RegenListener.BYPASS);
+        return RegenListener.editing(player);
     }
 }

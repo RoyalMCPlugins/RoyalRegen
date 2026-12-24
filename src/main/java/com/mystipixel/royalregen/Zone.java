@@ -24,6 +24,8 @@ public final class Zone {
     /**
      * What one harvestable block gives, and the conditions on taking it.
      *
+     * @param replaceDrops  whether {@code drops} stands in for the vanilla ones; with an empty list the
+     *                      block gives nothing
      * @param requireMature refuses an unripe plant; defaults on for crops only (see {@link #isCrop})
      * @param requireLeaves logs only: refuses a log that is not part of a living tree
      * @param regenMillis   how long this block takes to come back; defaults to the zone's timer
@@ -32,7 +34,7 @@ public final class Zone {
      *                      Crops ignore it.
      * @param brush         suspicious sand and gravel only: the brush payout, or null for none
      */
-    public record Rule(List<ItemStack> drops, boolean requireMature, boolean requireLeaves,
+    public record Rule(List<ItemStack> drops, boolean replaceDrops, boolean requireMature, boolean requireLeaves,
                        long regenMillis, boolean fell, Material placeholder, Brush brush) {
     }
 
@@ -108,6 +110,11 @@ public final class Zone {
         this.denyMessage = denyMessage;
     }
 
+    /** A whole world with nothing harvestable, for one whose zones could not be read. */
+    static Zone closed(String world) {
+        return new Zone(world, world, true, 0, 0, 0, 0, 0, 0, 1000L, Map.of(), world, false, "", "");
+    }
+
     /** Text for a zone that leaves it out of config.yml: {@code %id%} and {@code %name%} templates. */
     public record Defaults(String displayName, String discoveryTitle, String discoverySubtitle) {
     }
@@ -152,13 +159,22 @@ public final class Zone {
             }
             ConfigurationSection rule = blocks.getConfigurationSection(key);
             List<ItemStack> drops = new ArrayList<>();
-            if (rule != null) {
-                for (String line : rule.getStringList("drops")) {
+            boolean replaceDrops = false;
+            if (rule != null && rule.isList("drops")) {
+                List<String> lines = rule.getStringList("drops");
+                for (String line : lines) {
                     ItemStack item = parseItem(line, id, logger);
                     if (item != null) {
                         drops.add(item);
                     }
                 }
+                int written = rule.getList("drops", List.of()).size();
+                if (written > lines.size()) {       // "wheat: 1" is a section to YAML, not a line
+                    logger.warning("Zone '" + id + "': '" + key + "' has drops that can't be read. Write each"
+                            + " as ITEM:amount, with no space after the colon.");
+                }
+                // [] means no drops; a list with only mistakes in it keeps the vanilla ones
+                replaceDrops = written == 0 || !drops.isEmpty();
             }
             boolean mature = rule == null
                     ? isCrop(material)
@@ -178,7 +194,7 @@ public final class Zone {
                             + " brush section.");
                 }
             }
-            rules.put(material, new Rule(List.copyOf(drops), mature, leaves, ruleMillis, fell, placeholder,
+            rules.put(material, new Rule(List.copyOf(drops), replaceDrops, mature, leaves, ruleMillis, fell, placeholder,
                     brush));
         }
         if (rules.isEmpty()) {
@@ -253,7 +269,7 @@ public final class Zone {
     }
 
     // accepts minecraft:potatoes or POTATOES; an uppercased namespaced key matches nothing
-    private static Material material(String key) {
+    public static Material material(String key) {
         String name = key.contains(":") ? key.substring(key.indexOf(':') + 1) : key;
         Material direct = Material.matchMaterial(name.toUpperCase(Locale.ROOT));
         return direct != null ? direct : Material.matchMaterial(key.toLowerCase(Locale.ROOT));
@@ -263,7 +279,7 @@ public final class Zone {
         if (line == null || line.isBlank()) {
             return null;
         }
-        String[] parts = line.split(":");
+        String[] parts = line.strip().replaceFirst("(?i)^minecraft:", "").split(":");
         Material material = Material.matchMaterial(parts[0].trim().toUpperCase(Locale.ROOT));
         if (material == null || !material.isItem()) {
             logger.warning("Zone '" + zone + "': drop '" + parts[0] + "' isn't an item, ignoring it.");
@@ -321,6 +337,10 @@ public final class Zone {
     public String id() { return id; }
     public String world() { return world; }
     public int minX() { return minX; }
+    public int minY() { return minY; }
+    public int maxY() { return maxY; }
+    /** The listed blocks, in config order. */
+    public java.util.Set<Material> blocks() { return java.util.Collections.unmodifiableSet(rules.keySet()); }
     public int minZ() { return minZ; }
     public int maxX() { return maxX; }
     public int maxZ() { return maxZ; }

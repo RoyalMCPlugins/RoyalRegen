@@ -76,7 +76,7 @@ Block names work with or without the `minecraft:` namespace. Per-block options:
 |---|---|
 | `require-mature` | Refuse a crop that hasn't finished growing. On by default for crops, off for everything else — sugar cane, cactus and bamboo have an age, but it isn't ripeness. |
 | `regen-seconds` | This block's own timer instead of the zone's. Decimals are fine. |
-| `drops` | Replace the vanilla drops, e.g. `[WHEAT:1, WHEAT_SEEDS:1]`. Leave it out almost always — see the note on economy. |
+| `drops` | Replace the vanilla drops, e.g. `[WHEAT:1, WHEAT_SEEDS:1]`. `[]` gives nothing. Leave it out almost always — see the note on economy. |
 | `require-leaves` | Logs: refuse one that isn't part of a living tree, so trees are harvestable and a wall of the same log isn't. |
 | `fell` | Logs: breaking one brings the connected tree down, a few logs per tick, within the zone. Needs `royalregen.fell` (configurable under `felling:`). |
 | `placeholder` | What stands in the block's place until it comes back, e.g. `bedrock` in a mine. Can also be set once per zone; `none` turns it off for one block. Crops ignore it and regrow from a seedling. The placeholder can't be broken. |
@@ -134,7 +134,8 @@ blocks:
 - **Regenerated blocks have no loot table**, so a brush gives nothing on its own; the table is the whole
   reward. `replace-vanilla-loot` only matters for blocks generated with one.
 - Creative players and `royalregen.bypass` holders brush normally and trigger nothing, as with breaking.
-- Suspicious sand and gravel work the same way; a block not listed, or outside a zone, is untouched.
+- Suspicious sand and gravel work the same way. In a zone, a suspicious block that isn't listed or has no
+  `brush:` can't be brushed, and one with `brush:` can only be brushed, not dug out with a shovel.
 
 Brushing is **not** revived past protection the way a harvest is. It needs `override-protection: false`
 and the zone's area opened up: with WorldGuard, give the region `block-break`, `block-place` and
@@ -146,11 +147,40 @@ checks as a break plus a place, and starting to brush is a right-click on the bl
 ```text
 /royalregen status                        Zones loaded and blocks waiting to return
 /royalregen reload                        Re-read zones and messages
-/royalregen pos1 | pos2                   Set a zone's corners where you stand
+/royalregen wand                          A blaze rod that sets the corners: left-click for 1, right-click for 2
+/royalregen pos1 | pos2                   Set a corner on the block you look at (or where you stand)
 /royalregen create <id> [regen-seconds]   Write a zone from the corners, seeded with the block you're looking at
+/royalregen redefine <zone>               Move a zone to your two corners
+/royalregen addblock <zone> [seconds]     Make the block you look at harvestable there, with its own timer if given
+/royalregen removeblock <zone>            Stop the block you look at being harvestable there
+/royalregen info [zone]                   Corners, size, timer, blocks and how many are waiting
+/royalregen show [zone]                   Outline a zone in particles only you see, for 30 seconds
+/royalregen restore <zone>                Put a zone's waiting blocks back now
+/royalregen clear <zone>                  Forget a zone's waiting blocks, keeping what is there now
+/royalregen delete <zone> confirm         Remove a zone from config.yml
+/royalregen bypass                        Be treated as a player, to test your own zones. Again to edit
 ```
 
 Aliases: `/rregen`, `/regen`.
+
+## Placeholders
+
+With [PlaceholderAPI](https://modrinth.com/plugin/placeholderapi) installed:
+
+| Placeholder | Shows |
+|---|---|
+| `%royalregen_zone%` | The id of the zone the player is in, empty outside one |
+| `%royalregen_zone_name%` | Its display name |
+| `%royalregen_discovered%` | How many zones the player has discovered |
+| `%royalregen_zones_total%` | How many there are to discover |
+
+Any plugin that can check a placeholder can use the zone, for example to give more skill XP in one mine
+than in another.
+
+## For developers
+
+In `com.mystipixel.royalregen.api`: `RegenHarvestEvent` (a harvest that is certain, so safe to reward),
+`RegenRestoreEvent`, `ZoneEnterEvent`, and `RoyalRegenApi.zoneIdAt(block)` and `isWaiting(block)`.
 
 ## Permissions
 
@@ -200,8 +230,37 @@ burns, no portal can be lit (except by players in creative or with
 `royalregen.bypass`), endermen, sheep, villagers and falling blocks change nothing, and so on,
 everywhere in that world.
 
-**Pending blocks are restored on shutdown**, so a restart never leaves a field full of bare stems. They
-are also saved every few seconds, so a crash doesn't lose them either.
+**Whole plants come back whole.** A sugar cane, cactus, bamboo or kelp column returns from the bottom up,
+never floating over a gap. Breaking either half of a tall flower records both, and cutting a weeping or
+glow-berry vine records the pieces below it.
+
+**Mining a block doesn't strip what is attached to it.** Torches, lanterns, signs and anything else that
+isn't listed stay in place until the block behind them returns. Rails and redstone parts are lifted off
+without a drop and return with it. A listed plant such as ripe cocoa on a felled log drops as usual and
+returns with the log.
+
+**Berries picked by hand regrow too.** Right-clicking a listed sweet berry bush or glow-berry vine is a
+harvest: it comes back ripe on its timer. Unlisted ones can't be picked in a zone.
+
+**Decorations stay.** Item frames, paintings and armour stands in a zone can't be broken, emptied, filled
+or turned except by editors. Tools can't change a zone's blocks either: no stripping, tilling, path making,
+waxing or carving pumpkins.
+
+**Admins' edits stick.** When a creative or `royalregen.bypass` player breaks or places a block on a spot
+that is waiting to return, that restore is dropped, so it can't overwrite the new build. To deal with a
+whole zone at once, `/royalregen restore <zone>` puts its waiting blocks back now and
+`/royalregen clear <zone>` forgets them.
+
+**A broken config.yml doesn't open the zones.** A reload keeps the zones that are loaded. If the server
+starts with one, the plugin runs on `config.last-good.yml`, a copy it keeps of the last config that worked,
+and tells admins when they join. Without that copy it closes the worlds named in the file to building until
+the config is fixed.
+
+**A block doesn't return on top of a player.** It waits until nobody stands in the spot.
+
+**Pending blocks are restored on shutdown** where their chunk is loaded, so a restart never leaves a field
+full of bare stems; the rest return when their chunk next loads. They are also saved every few seconds, so
+a crash doesn't lose them either.
 
 **An unloaded chunk or world defers a restore rather than losing it.** The block comes back once the
 chunk (or a world loaded later by another plugin) is there, instead of staying broken forever.
