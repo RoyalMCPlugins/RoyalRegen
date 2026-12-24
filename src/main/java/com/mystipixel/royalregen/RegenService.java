@@ -16,12 +16,13 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -152,8 +153,8 @@ public final class RegenService {
         if (due.isEmpty()) {
             return;
         }
-        for (Spot at : restoreOrder(due, pending.keySet())) {
-            // re-checked: the piece below may have stayed pending because its chunk isn't loaded
+        for (Spot at : restoreOrder(due, pending::containsKey)) {
+            // re-checked against the live map: restoreOrder assumes every earlier spot came back
             if (STACKED.contains(due.get(at)) && pending.containsKey(at.below())) {
                 continue;
             }
@@ -168,21 +169,20 @@ public final class RegenService {
     /**
      * The due spots to restore this tick, lowest first. A stacked plant waits while the block it stands on
      * is still pending and not restored earlier in the same pass, so a column never comes back floating
-     * over a gap. Pure, for tests: {@code pending} is every pending spot, due or not.
+     * over a gap. Pure, for tests: {@code pending} answers for every pending spot, due or not.
      */
-    static List<Spot> restoreOrder(Map<Spot, Material> due, Set<Spot> pending) {
+    static List<Spot> restoreOrder(Map<Spot, Material> due, Predicate<Spot> pending) {
         List<Spot> sorted = new ArrayList<>(due.keySet());
         sorted.sort(Comparator.comparingInt(Spot::y));
-        Set<Spot> waiting = new HashSet<>(pending);
-        List<Spot> order = new ArrayList<>(sorted.size());
+        Set<Spot> order = new LinkedHashSet<>();
         for (Spot at : sorted) {
-            if (STACKED.contains(due.get(at)) && waiting.contains(at.below())) {
+            Spot below = at.below();
+            if (STACKED.contains(due.get(at)) && pending.test(below) && !order.contains(below)) {
                 continue;
             }
             order.add(at);
-            waiting.remove(at);
         }
-        return order;
+        return List.copyOf(order);
     }
 
     /**
