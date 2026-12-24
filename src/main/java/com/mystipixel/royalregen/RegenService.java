@@ -2,6 +2,7 @@ package com.mystipixel.royalregen;
 
 import com.mystipixel.royalregen.util.DataFiles;
 import com.mystipixel.royalregen.util.SnapshotWriter;
+import org.bukkit.GameMode;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
@@ -10,9 +11,12 @@ import org.bukkit.block.data.Ageable;
 import org.bukkit.block.data.Bisected;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Brushable;
+import org.bukkit.block.data.Lightable;
 import org.bukkit.block.data.type.CaveVinesPlant;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.Player;
+import org.bukkit.util.Vector;
 
 import java.io.File;
 import java.io.IOException;
@@ -106,6 +110,10 @@ public final class RegenService {
             return;
         }
         BlockData original = block.getBlockData();
+        if (original.getMaterial() == Material.REDSTONE_ORE
+                || original.getMaterial() == Material.DEEPSLATE_REDSTONE_ORE) {
+            ((Lightable) original).setLit(false);   // the first hit lights it, and it would return glowing
+        }
         pending.put(key, Pending.of(key, original, System.currentTimeMillis() + regenMillis));
         dirty = true;
 
@@ -163,6 +171,12 @@ public final class RegenService {
     public long dueAt(Block block) {
         Pending at = pending.get(Spot.of(block));
         return at == null ? -1 : at.dueAt();
+    }
+
+    /** What will be restored here, or null when nothing is pending. */
+    BlockData original(Block block) {
+        Pending at = pending.get(Spot.of(block));
+        return at == null ? null : at.original();
     }
 
     /** Whether {@code data} is what will be restored here, rather than something standing in for it. */
@@ -286,7 +300,7 @@ public final class RegenService {
         }
         for (Spot at : restoreOrder(due, pending::containsKey)) {
             // re-checked against the live map: restoreOrder assumes every earlier spot came back
-            if (waitsForSupport(at, due.get(at), pending::containsKey)) {
+            if (waitsForSupport(at, due.get(at), pending::containsKey) || playerInside(at, due.get(at))) {
                 continue;
             }
             // only forget it once it is back; unloaded chunks are retried on a later tick
@@ -295,6 +309,23 @@ public final class RegenService {
                 dirty = true;
             }
         }
+    }
+
+    // someone standing in the hole they mined would be walled in and suffocate, so it waits for them to leave
+    private boolean playerInside(Spot at, Material type) {
+        World world = plugin.getServer().getWorld(at.world());
+        if (world == null || !type.isCollidable() || !world.isChunkLoaded(at.x() >> 4, at.z() >> 4)) {
+            return false;
+        }
+        for (Player player : world.getPlayers()) {
+            if (player.getGameMode() != GameMode.SPECTATOR
+                    && player.getBoundingBox().overlaps(new Vector(at.x(), at.y(), at.z()),
+                            new Vector(at.x() + 1, at.y() + 1, at.z() + 1))
+                    && world.getBlockAt(at.x(), at.y(), at.z()).isPassable()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -314,7 +345,7 @@ public final class RegenService {
                 continue;
             }
             Spot below = at.below();
-            if (STACKED.contains(type) && pending.test(below) && !order.contains(below)) {
+            if (standsOnBelow(type) && pending.test(below) && !order.contains(below)) {
                 continue;
             }
             order.add(at);
@@ -333,9 +364,14 @@ public final class RegenService {
         return List.copyOf(order);
     }
 
+    // vanilla drops a rail or redstone part over a gap for good, on the next change beside it
+    private static boolean standsOnBelow(Material type) {
+        return STACKED.contains(type) || RegenListener.popsSilently(type);
+    }
+
     // whether the block this plant grows on (or hangs from) is still waiting to return
     static boolean waitsForSupport(Spot at, Material type, Predicate<Spot> pending) {
-        if (STACKED.contains(type)) {
+        if (standsOnBelow(type)) {
             return pending.test(at.below());
         }
         return HANGING.contains(type) && pending.test(at.above());
@@ -343,7 +379,8 @@ public final class RegenService {
 
     /**
      * Put everything back at once, whatever its timer says. Called on shutdown. Blocks in unloaded
-     * worlds stay pending and are written to pending.yml.
+     * chunks and worlds stay pending and are written to pending.yml: loading every chunk here would hold
+     * up the shutdown.
      */
     public int restoreAll() {
         int n = 0;
@@ -352,12 +389,11 @@ public final class RegenService {
             var entry = it.next();
             Spot at = entry.getKey();
             World world = plugin.getServer().getWorld(at.world());
-            if (world == null) {
+            if (world == null || !world.isChunkLoaded(at.x() >> 4, at.z() >> 4)) {
                 continue;
             }
-            // loads the chunk if needed: shutdown is the last chance
             try {
-                world.getBlockAt(at.x(), at.y(), at.z()).setBlockData(entry.getValue().original(), false);
+                restore(at, entry.getValue().original());
                 it.remove();
                 n++;
             } catch (Exception e) {
@@ -366,8 +402,8 @@ public final class RegenService {
             }
         }
         if (!pending.isEmpty()) {
-            plugin.getLogger().info(pending.size() + " pending restore(s) are in worlds that aren't"
-                    + " loaded; they are kept in pending.yml for the next start.");
+            plugin.getLogger().info(pending.size() + " pending restore(s) are in chunks or worlds that"
+                    + " aren't loaded; they are kept in pending.yml for the next start.");
         }
         dirty = true;
         return n;
@@ -436,8 +472,8 @@ public final class RegenService {
         }
         if (queued > 0) {
             dirty = true;
-            plugin.getLogger().info("Recovered " + queued + " pending restore(s) from an unclean "
-                    + "shutdown; they return on their timers (or immediately if already due).");
+            plugin.getLogger().info("Recovered " + queued + " pending restore(s) from the last "
+                    + "run; they return on their timers (or immediately if already due).");
         }
         if (!missingWorlds.isEmpty()) {
             plugin.getLogger().info("Some recovered restores are in worlds that aren't loaded yet "

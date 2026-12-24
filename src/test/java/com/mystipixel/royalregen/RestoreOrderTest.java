@@ -35,9 +35,10 @@ class RestoreOrderTest {
     }
 
     @Test
-    void cactusAndBambooWaitTheSameWay() {
+    void otherPlantsRailsAndRedstoneWaitTheSameWay() {
         for (Material type : List.of(Material.CACTUS, Material.BAMBOO, Material.KELP,
-                Material.KELP_PLANT, Material.TWISTING_VINES, Material.TWISTING_VINES_PLANT)) {
+                Material.KELP_PLANT, Material.TWISTING_VINES, Material.TWISTING_VINES_PLANT, Material.RAIL,
+                Material.REDSTONE_WIRE)) {
             Map<Spot, Material> due = Map.of(at(71), type);
             assertEquals(List.of(), RegenService.restoreOrder(due, Set.of(at(70), at(71))::contains), type.name());
         }

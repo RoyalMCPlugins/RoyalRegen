@@ -18,6 +18,7 @@ import org.bukkit.event.block.BlockExplodeEvent;
 import org.bukkit.event.block.BlockFertilizeEvent;
 import org.bukkit.event.block.BlockFormEvent;
 import org.bukkit.event.block.BlockFromToEvent;
+import org.bukkit.event.block.BlockGrowEvent;
 import org.bukkit.event.block.BlockIgniteEvent;
 import org.bukkit.event.block.BlockPistonExtendEvent;
 import org.bukkit.event.block.BlockPistonRetractEvent;
@@ -324,6 +325,14 @@ public final class ZoneGuardListener implements Listener {
                 }
                 return;
             }
+        }
+    }
+
+    // a crop ripening, or a stem putting a melon, where a block is still waiting to return
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onGrow(BlockGrowEvent event) {
+        if (plugin.regen().isPending(event.getBlock())) {
+            event.setCancelled(true);
         }
     }
 

@@ -23,6 +23,7 @@ import org.bukkit.block.data.type.Bed;
 import org.bukkit.block.data.type.CaveVinesPlant;
 import org.bukkit.block.data.type.Stairs;
 import org.bukkit.block.data.type.TrapDoor;
+import org.bukkit.block.data.type.Wall;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
@@ -222,9 +223,12 @@ public final class RegenListener implements Listener {
         }
     }
 
-    private static boolean editing(Player player) {
+    static boolean editing(Player player) {
         return player.getGameMode() == GameMode.CREATIVE || player.hasPermission(BYPASS);
     }
+
+    // walking off this far (or warping away) stops the felling
+    private static final double FELL_RANGE = 96;
 
     // A few logs per tick: a whole tree in one tick renders as one distorted crack. Each log is
     // broken through the player so a real BlockBreakEvent fires and skills, jobs and regen all see it.
@@ -246,7 +250,9 @@ public final class RegenListener implements Listener {
 
             @Override
             public void run() {
-                if (!player.isOnline()) {
+                // breaking a block in a world the player has left throws
+                if (!player.isOnline() || player.isDead() || !player.getWorld().equals(origin.getWorld())
+                        || player.getLocation().distanceSquared(origin.getLocation()) > FELL_RANGE * FELL_RANGE) {
                     cancel();
                     return;
                 }
@@ -387,7 +393,7 @@ public final class RegenListener implements Listener {
         event.setCancelled(false);
         // Keep vanilla drops unless a list is configured: suppressing them stops BlockDropItemEvent
         // firing, which silently disables Fortune, telekinesis and drop multipliers.
-        if (!rule.drops().isEmpty()) {
+        if (rule.replaceDrops()) {
             event.setDropItems(false);
         }
         harvests.put(event, new Harvest(zone, rule));
@@ -557,8 +563,8 @@ public final class RegenListener implements Listener {
     /**
      * Vanilla takes these away (or a side of them) without any event when the block they are on goes, so
      * they are recorded here, before that happens. Rails, redstone dust, repeaters and comparators are
-     * lifted off, without a drop unless they are listed. Vines, glow lichen and the like only lose the
-     * side that was on this block, and get it back.
+     * lifted off, without a drop unless they are listed. Vines, glow lichen, fences, panes and walls
+     * only lose the side that was on this block, and get it back.
      */
     void recordAttached(Block block) {
         long due = plugin.regen().dueAt(block);
@@ -567,22 +573,38 @@ public final class RegenListener implements Listener {
         }
         for (BlockFace face : SIDES_AND_TOP_AND_BOTTOM) {
             Block next = block.getRelative(face);
-            Material type = next.getType();
-            boolean lifted = popsSilently(type) && restsOn(next.getBlockData(), face);
-            boolean loosened = MULTI_FACE.contains(type) && next.getBlockData() instanceof MultipleFacing faces
-                    && faces.hasFace(face.getOppositeFace());
-            if (!lifted && !loosened) {
+            BlockData original = plugin.regen().original(next);
+            BlockData data = original != null ? original : next.getBlockData();
+            Material type = data.getMaterial();
+            boolean lifted = popsSilently(type) && restsOn(data, face);
+            boolean joined = joinedTo(data, face.getOppositeFace());
+            if (!lifted && !joined) {
                 continue;
             }
             Zone zone = plugin.zoneAt(next);
-            if (zone == null || plugin.regen().isPending(next)) {
+            if (original != null) {
+                // held by two harvested blocks: back too early, it would lose the later one's side again
+                if (lifted || MULTI_FACE.contains(type)) {
+                    plugin.regen().delay(next, due);
+                }
                 continue;
+            }
+            if (zone == null || joined && !MULTI_FACE.contains(type) && zone.rule(type) != null) {
+                continue;                           // a listed fence can still be harvested meanwhile
             }
             plugin.regen().harvestUntil(next, due);
             if (lifted && zone.rule(type) == null) {
                 next.setType(Material.AIR, false);
             }
         }
+    }
+
+    /** Whether this vine, fence, pane or wall has a side joined to its neighbour there, which it would lose. */
+    private static boolean joinedTo(BlockData data, BlockFace towards) {
+        if (data instanceof MultipleFacing faces) {
+            return faces.getAllowedFaces().contains(towards) && faces.hasFace(towards);
+        }
+        return data instanceof Wall wall && towards.getModY() == 0 && wall.getHeight(towards) != Wall.Height.NONE;
     }
 
     private static final BlockFace[] SIDES_AND_TOP_AND_BOTTOM = {BlockFace.UP, BlockFace.NORTH, BlockFace.SOUTH,
@@ -655,7 +677,7 @@ public final class RegenListener implements Listener {
             return;
         }
         plugin.regen().harvestUntil(block, due);
-        if (!rule.drops().isEmpty()) {
+        if (rule.replaceDrops()) {
             event.setWillDrop(false);
         }
     }
@@ -730,7 +752,7 @@ public final class RegenListener implements Listener {
         Zone zone = plugin.zoneAt(event.getHarvestedBlock());
         Zone.Rule rule = zone == null || editing(event.getPlayer()) ? null
                 : pickRule(zone, event.getHarvestedBlock().getType());
-        if (rule != null && !rule.drops().isEmpty()) {
+        if (rule != null && rule.replaceDrops()) {
             event.getItemsHarvested().clear();
             for (ItemStack drop : rule.drops()) {
                 event.getItemsHarvested().add(drop.clone());

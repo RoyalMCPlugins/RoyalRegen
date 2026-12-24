@@ -83,7 +83,7 @@ zones:
     #                   age too, but it isn't ripeness.
     #   regen-seconds   this block's own timer, instead of the zone's.
     #   drops           replace the vanilla drops (read the economy note first;
-    #                   no perk can multiply replaced drops).
+    #                   no perk can multiply replaced drops). [] gives nothing.
     #   require-leaves  logs: refuse one that isn't part of a living tree, so the
     #                   trees are harvestable and a wall of the same log isn't.
     #   fell            logs: breaking one brings the tree down (see felling:).
