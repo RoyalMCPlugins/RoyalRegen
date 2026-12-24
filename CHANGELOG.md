@@ -1,3 +1,23 @@
+## 2026.52.0 - 2026-12-24
+
+### Before you update
+- **`drops: []` now means no drops.** It used to mean the vanilla drops. Remove the `drops` line from a block to keep vanilla drops.
+- Only editors (creative mode or `royalregen.bypass`) can change anything in a zone now. Item frames, armor stands, stripping, tilling and waxing are protected too.
+- Berries and suspicious blocks that a zone doesn't list can no longer be picked or brushed there. List the ones players should use.
+
+### Features
+- Edit zones in game: a wand, `redefine`, `addblock`, `removeblock`, `info`, `show`, `restore`, `clear`, `delete` and `bypass`.
+- Placeholders for the zone a player is in and the zones they discovered.
+- Sweet berries and glow berries picked by hand count as harvests and grow back.
+- Events and an API for other plugins.
+
+### Fixes
+- A broken `config.yml` no longer leaves zones open. The plugin runs on a copy of the last config that worked.
+- Sugar cane, cactus, bamboo and kelp come back whole, from the bottom up.
+- Torches, signs and rails on a mined block stay or return with it.
+- A block doesn't return on top of a player.
+- Example options you deleted from the config no longer apply.
+
 ## 2026.50.0 - 2026-12-10
 
 ### Fixes
