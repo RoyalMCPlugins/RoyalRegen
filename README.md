@@ -147,7 +147,7 @@ checks as a break plus a place, and starting to brush is a right-click on the bl
 ```text
 /royalregen status                        Zones loaded and blocks waiting to return
 /royalregen reload                        Re-read zones and messages
-/royalregen wand                          A stick that sets the corners: left-click for 1, right-click for 2
+/royalregen wand                          A blaze rod that sets the corners: left-click for 1, right-click for 2
 /royalregen pos1 | pos2                   Set a corner on the block you look at (or where you stand)
 /royalregen create <id> [regen-seconds]   Write a zone from the corners, seeded with the block you're looking at
 /royalregen redefine <zone>               Move a zone to your two corners

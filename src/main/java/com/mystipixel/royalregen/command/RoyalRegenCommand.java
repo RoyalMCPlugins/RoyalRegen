@@ -153,6 +153,11 @@ public final class RoyalRegenCommand implements CommandExecutor, TabCompleter, L
 
     private Zone zone(CommandSender sender, String id) {
         for (Zone zone : plugin.zones()) {
+            if (zone.id().equals(id)) {
+                return zone;
+            }
+        }
+        for (Zone zone : plugin.zones()) {
             if (zone.id().equalsIgnoreCase(id)) {
                 return zone;
             }
@@ -165,12 +170,25 @@ public final class RoyalRegenCommand implements CommandExecutor, TabCompleter, L
     // broken: writing it back would wipe every zone.
     private YamlConfiguration readConfig(CommandSender sender) {
         try {
-            return DataFiles.load(new File(plugin.getDataFolder(), "config.yml"));
+            YamlConfiguration cfg = DataFiles.load(new File(plugin.getDataFolder(), "config.yml"));
+            if (cfg.getKeys(false).isEmpty()) {
+                throw new IOException("config.yml is empty");
+            }
+            return cfg;
         } catch (IOException | InvalidConfigurationException broken) {
             plugin.messages().reply(sender, "admin.create.config-broken", "%error%",
                     String.valueOf(broken.getMessage()));
             return null;
         }
+    }
+
+    // a loaded zone can be gone from the file, or renamed there, when the admin hasn't reloaded yet
+    private boolean inFile(CommandSender sender, YamlConfiguration cfg, Zone zone) {
+        if (cfg.isConfigurationSection("zones." + zone.id() + ".blocks")) {
+            return true;
+        }
+        plugin.messages().reply(sender, "admin.not-in-file", "%zone%", zone.id());
+        return false;
     }
 
     private boolean writeConfig(CommandSender sender, YamlConfiguration cfg) {
@@ -213,17 +231,19 @@ public final class RoyalRegenCommand implements CommandExecutor, TabCompleter, L
     // LOWEST, and cancelled, so the click doesn't also break the block or open something
     @EventHandler(priority = EventPriority.LOWEST)
     public void onWand(PlayerInteractEvent event) {
-        ItemStack held = event.getItem();
+        Player player = event.getPlayer();
+        ItemStack held = player.getInventory().getItemInMainHand();
         Block clicked = event.getClickedBlock();
-        if (held == null || clicked == null || held.getType() != Material.BLAZE_ROD
-                || !held.getPersistentDataContainer().has(wandKey) || event.getHand() != EquipmentSlot.HAND
-                || !event.getPlayer().hasPermission("royalregen.admin")) {
+        boolean left = event.getAction() == Action.LEFT_CLICK_BLOCK;
+        if (clicked == null || !left && event.getAction() != Action.RIGHT_CLICK_BLOCK
+                || held.getType() != Material.BLAZE_ROD || !held.getPersistentDataContainer().has(wandKey)
+                || !player.hasPermission("royalregen.admin")) {
             return;
         }
-        if (event.getAction() == Action.LEFT_CLICK_BLOCK || event.getAction() == Action.RIGHT_CLICK_BLOCK) {
-            event.setCancelled(true);
-            setCorner(event.getPlayer(), event.getAction() == Action.LEFT_CLICK_BLOCK ? "pos1" : "pos2",
-                    clicked.getLocation());
+        event.setCancelled(true);
+        // a right click tries the off hand next; cancelled too, or a torch there gets placed
+        if (event.getHand() == EquipmentSlot.HAND) {
+            setCorner(player, left ? "pos1" : "pos2", clicked.getLocation());
         }
     }
 
@@ -318,6 +338,9 @@ public final class RoyalRegenCommand implements CommandExecutor, TabCompleter, L
         if (cfg == null) {
             return;
         }
+        if (!inFile(sender, cfg, zone)) {
+            return;
+        }
         setCorners(cfg, "zones." + zone.id(), a, b);
         if (writeConfig(sender, cfg)) {
             plugin.messages().reply(sender, "admin.redefine.done", "%zone%", zone.id());
@@ -394,11 +417,10 @@ public final class RoyalRegenCommand implements CommandExecutor, TabCompleter, L
         if (cfg == null) {
             return;
         }
-        ConfigurationSection blocks = cfg.getConfigurationSection("zones." + zone.id() + ".blocks");
-        if (blocks == null) {
-            plugin.messages().reply(sender, "admin.pending.unknown-zone", "%zone%", zone.id());
+        if (!inFile(sender, cfg, zone)) {
             return;
         }
+        ConfigurationSection blocks = cfg.getConfigurationSection("zones." + zone.id() + ".blocks");
         if (listed) {
             // however the admin spelled it: STONE, stone or minecraft:stone
             for (String name : List.copyOf(blocks.getKeys(false))) {
@@ -407,9 +429,14 @@ public final class RoyalRegenCommand implements CommandExecutor, TabCompleter, L
                 }
             }
         } else {
-            ConfigurationSection rule = blocks.createSection(key);
+            // it may be in the file already, with options that weren't reloaded yet
+            String written = blocks.getKeys(false).stream().filter(name -> Zone.material(name) == type)
+                    .findFirst().orElse(key);
+            if (!blocks.isConfigurationSection(written)) {
+                blocks.createSection(written);
+            }
             if (seconds > 0) {
-                rule.set("regen-seconds", seconds);
+                blocks.set(written + ".regen-seconds", seconds);
             }
         }
         if (!writeConfig(sender, cfg)) {
@@ -439,6 +466,9 @@ public final class RoyalRegenCommand implements CommandExecutor, TabCompleter, L
         if (cfg == null) {
             return;
         }
+        if (!inFile(sender, cfg, zone)) {
+            return;
+        }
         cfg.set("zones." + zone.id(), null);
         // what is still waiting in unloaded chunks stays pending and returns on its timer
         int restored = plugin.regen().restoreZone(zone);
@@ -453,7 +483,9 @@ public final class RoyalRegenCommand implements CommandExecutor, TabCompleter, L
         if (player == null) {
             return;
         }
-        if (RegenListener.toggleEditing(player)) {
+        if (!RegenListener.mayEdit(player)) {
+            plugin.messages().reply(player, "admin.bypass.not-editing");
+        } else if (RegenListener.toggleEditing(player)) {
             plugin.messages().reply(player, "admin.bypass.editing");
         } else {
             plugin.messages().reply(player, "admin.bypass.testing");
@@ -476,7 +508,8 @@ public final class RoyalRegenCommand implements CommandExecutor, TabCompleter, L
         if (cfg == null) {
             return;
         }
-        if (cfg.isConfigurationSection("zones." + id)) {
+        ConfigurationSection zones = cfg.getConfigurationSection("zones");
+        if (zones != null && zones.getKeys(false).stream().anyMatch(id::equalsIgnoreCase)) {
             plugin.messages().reply(sender, "admin.create.exists", "%zone%", id);
             return;
         }

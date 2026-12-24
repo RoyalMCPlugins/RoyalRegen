@@ -239,6 +239,11 @@ public final class RegenListener implements Listener {
         if (!TESTING.isEmpty() && TESTING.contains(player.getUniqueId())) {
             return false;
         }
+        return mayEdit(player);
+    }
+
+    /** Whether this player edits zones unless they switched that off. */
+    public static boolean mayEdit(Player player) {
         return player.getGameMode() == GameMode.CREATIVE || player.hasPermission(BYPASS);
     }
 

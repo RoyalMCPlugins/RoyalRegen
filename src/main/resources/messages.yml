@@ -99,10 +99,12 @@ admin:
     last: "&cThat is the only block in '&e%zone%&c'. A zone needs at least one."
     added: "&6RoyalRegen &8» &f%block%&a is now harvestable in '&e%zone%&a'."
     removed: "&6RoyalRegen &8» &f%block%&7 is no longer harvestable in '&e%zone%&7'."
+  not-in-file: "&c'&e%zone%&c' is loaded but no longer in config.yml. Run &e/royalregen reload&c first."
   delete:
     usage: "&cUsage: &e/royalregen delete <zone>"
     confirm: "&eThis removes '%zone%' and its settings from config.yml. Run &f/royalregen delete %zone% confirm&e to do it."
     done: "&6RoyalRegen &8» &7Zone '&e%zone%&7' is gone, &f%count%&7 waiting block(s) were put back first."
   bypass:
+    not-editing: "&6RoyalRegen &8» &7Zones already treat you as a player. Editing needs creative mode or &froyalregen.bypass&7."
     editing: "&6RoyalRegen &8» &aYou can edit zones again."
     testing: "&6RoyalRegen &8» &7Zones now treat you as a player: you can only harvest. Run &f/royalregen bypass&7 again to edit, or log out."
