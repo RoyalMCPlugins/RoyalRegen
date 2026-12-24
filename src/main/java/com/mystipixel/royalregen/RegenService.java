@@ -2,6 +2,7 @@ package com.mystipixel.royalregen;
 
 import com.mystipixel.royalregen.util.DataFiles;
 import com.mystipixel.royalregen.util.SnapshotWriter;
+import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.Ageable;
@@ -13,11 +14,15 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.function.Predicate;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -36,11 +41,23 @@ public final class RegenService {
     }
 
     // by world name, not Location, so rows survive a world that loads late or is unloaded
-    private record Spot(String world, int x, int y, int z) {
+    record Spot(String world, int x, int y, int z) {
         static Spot of(Block block) {
             return new Spot(block.getWorld().getName(), block.getX(), block.getY(), block.getZ());
         }
+
+        Spot below() {
+            return new Spot(world, x, y - 1, z);
+        }
     }
+
+    /**
+     * Plants that stand on the block below and grow in a column: breaking one pops every piece above it,
+     * and a piece restored over air floats until the next neighbour update pops it for good.
+     */
+    static final Set<Material> STACKED = EnumSet.of(Material.SUGAR_CANE, Material.CACTUS,
+            Material.BAMBOO, Material.KELP, Material.KELP_PLANT,
+            Material.TWISTING_VINES, Material.TWISTING_VINES_PLANT);
 
     private final RoyalRegenPlugin plugin;
     private final Map<Spot, Pending> pending = new LinkedHashMap<>();
@@ -127,18 +144,45 @@ public final class RegenService {
             return;
         }
         long now = System.currentTimeMillis();
-        var it = pending.entrySet().iterator();
-        while (it.hasNext()) {
-            var entry = it.next();
-            if (now < entry.getValue().dueAt()) {
-                continue;                    // per-block regen times: a later entry can be due sooner
+        Map<Spot, Material> due = new LinkedHashMap<>();
+        for (var entry : pending.entrySet()) {
+            if (now >= entry.getValue().dueAt()) {  // per-block regen times: a later entry can be due sooner
+                due.put(entry.getKey(), entry.getValue().original().getMaterial());
+            }
+        }
+        if (due.isEmpty()) {
+            return;
+        }
+        for (Spot at : restoreOrder(due, pending::containsKey)) {
+            // re-checked against the live map: restoreOrder assumes every earlier spot came back
+            if (STACKED.contains(due.get(at)) && pending.containsKey(at.below())) {
+                continue;
             }
             // only forget it once it is back; unloaded chunks are retried on a later tick
-            if (restore(entry.getKey(), entry.getValue().original())) {
-                it.remove();
+            if (restore(at, pending.get(at).original())) {
+                pending.remove(at);
                 dirty = true;
             }
         }
+    }
+
+    /**
+     * The due spots to restore this tick, lowest first. A stacked plant waits while the block it stands on
+     * is still pending and not restored earlier in the same pass, so a column never comes back floating
+     * over a gap. Pure, for tests: {@code pending} answers for every pending spot, due or not.
+     */
+    static List<Spot> restoreOrder(Map<Spot, Material> due, Predicate<Spot> pending) {
+        List<Spot> sorted = new ArrayList<>(due.keySet());
+        sorted.sort(Comparator.comparingInt(Spot::y));
+        Set<Spot> order = new LinkedHashSet<>();
+        for (Spot at : sorted) {
+            Spot below = at.below();
+            if (STACKED.contains(due.get(at)) && pending.test(below) && !order.contains(below)) {
+                continue;
+            }
+            order.add(at);
+        }
+        return List.copyOf(order);
     }
 
     /**

@@ -65,9 +65,7 @@ public final class RegenListener implements Listener {
     private static final int TREE_SCAN_LIMIT = 512;
 
     // breaking one pops every block above it, and those never fire a break event of their own
-    private static final Set<Material> STACKED = EnumSet.of(Material.SUGAR_CANE, Material.CACTUS,
-            Material.BAMBOO, Material.KELP, Material.KELP_PLANT,
-            Material.TWISTING_VINES, Material.TWISTING_VINES_PLANT);
+    private static final Set<Material> STACKED = RegenService.STACKED;
 
     // Two-block plants, hanging columns and other blocks a blast can't take one piece of: setting one
     // half to air pops the other on the next physics update, and that drop is never recorded.
