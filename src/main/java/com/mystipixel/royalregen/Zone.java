@@ -110,6 +110,11 @@ public final class Zone {
         this.denyMessage = denyMessage;
     }
 
+    /** A whole world with nothing harvestable, for one whose zones could not be read. */
+    static Zone closed(String world) {
+        return new Zone(world, world, true, 0, 0, 0, 0, 0, 0, 1000L, Map.of(), world, false, "", "");
+    }
+
     /** Text for a zone that leaves it out of config.yml: {@code %id%} and {@code %name%} templates. */
     public record Defaults(String displayName, String discoveryTitle, String discoverySubtitle) {
     }
@@ -163,8 +168,13 @@ public final class Zone {
                         drops.add(item);
                     }
                 }
+                int written = rule.getList("drops", List.of()).size();
+                if (written > lines.size()) {       // "wheat: 1" is a section to YAML, not a line
+                    logger.warning("Zone '" + id + "': '" + key + "' has drops that can't be read. Write each"
+                            + " as ITEM:amount, with no space after the colon.");
+                }
                 // [] means no drops; a list with only mistakes in it keeps the vanilla ones
-                replaceDrops = lines.isEmpty() || !drops.isEmpty();
+                replaceDrops = written == 0 || !drops.isEmpty();
             }
             boolean mature = rule == null
                     ? isCrop(material)
