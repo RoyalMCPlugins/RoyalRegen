@@ -134,7 +134,8 @@ blocks:
 - **Regenerated blocks have no loot table**, so a brush gives nothing on its own; the table is the whole
   reward. `replace-vanilla-loot` only matters for blocks generated with one.
 - Creative players and `royalregen.bypass` holders brush normally and trigger nothing, as with breaking.
-- Suspicious sand and gravel work the same way; a block not listed, or outside a zone, is untouched.
+- Suspicious sand and gravel work the same way. In a zone, a suspicious block that isn't listed or has no
+  `brush:` can't be brushed, and one with `brush:` can only be brushed, not dug out with a shovel.
 
 Brushing is **not** revived past protection the way a harvest is. It needs `override-protection: false`
 and the zone's area opened up: with WorldGuard, give the region `block-break`, `block-place` and
@@ -146,8 +147,10 @@ checks as a break plus a place, and starting to brush is a right-click on the bl
 ```text
 /royalregen status                        Zones loaded and blocks waiting to return
 /royalregen reload                        Re-read zones and messages
-/royalregen pos1 | pos2                   Set a zone's corners where you stand
+/royalregen pos1 | pos2                   Set a zone's corner on the block you look at (or where you stand)
 /royalregen create <id> [regen-seconds]   Write a zone from the corners, seeded with the block you're looking at
+/royalregen restore <zone>                Put a zone's waiting blocks back now
+/royalregen clear <zone>                  Forget a zone's waiting blocks, keeping what is there now
 ```
 
 Aliases: `/rregen`, `/regen`.
@@ -199,6 +202,24 @@ A **whole-world zone** (no `min`/`max`) makes all of this apply to the entire wo
 burns, no portal can be lit (except by players in creative or with
 `royalregen.bypass`), endermen, sheep, villagers and falling blocks change nothing, and so on,
 everywhere in that world.
+
+**Whole plants and what hangs on a block come back with it.** A sugar cane, cactus, bamboo or kelp column
+returns from the bottom up, never floating over a gap. Breaking either half of a tall flower records both
+halves, and cutting a weeping or glow-berry vine records the pieces below it. Torches, lanterns, rails,
+glow lichen, cocoa and anything else that falls off a harvested block are taken back with it, drop
+nothing (unless they are listed themselves), and return on the same timer. Chorus and pointed dripstone
+only bring back the broken piece, so the plugin warns if you list them.
+
+**Berries picked by hand regrow too.** Right-clicking a listed sweet berry bush or glow-berry vine is a
+harvest: it comes back ripe on its timer. Unlisted ones can't be picked in a zone.
+
+**Decorations stay.** Item frames, paintings and armour stands in a zone can't be broken, emptied, filled
+or turned except by editors, and shears can't carve a zone's pumpkins.
+
+**Admins' edits stick.** When a creative or `royalregen.bypass` player breaks or places a block on a spot
+that is waiting to return, that restore is dropped, so it can't overwrite the new build. To deal with a
+whole zone at once, `/royalregen restore <zone>` puts its waiting blocks back now and
+`/royalregen clear <zone>` forgets them.
 
 **Pending blocks are restored on shutdown**, so a restart never leaves a field full of bare stems. They
 are also saved every few seconds, so a crash doesn't lose them either.

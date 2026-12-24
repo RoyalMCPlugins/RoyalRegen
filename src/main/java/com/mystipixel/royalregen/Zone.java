@@ -36,6 +36,10 @@ public final class Zone {
                        long regenMillis, boolean fell, Material placeholder, Brush brush) {
     }
 
+    // branching plants: a break pops pieces in every direction, and only the broken one is recorded
+    private static final java.util.Set<Material> PARTLY_SUPPORTED = java.util.EnumSet.of(Material.CHORUS_PLANT,
+            Material.CHORUS_FLOWER, Material.POINTED_DRIPSTONE);
+
     private final String id;
     private final String world;
     private final boolean wholeWorld;
@@ -149,6 +153,10 @@ public final class Zone {
             if (material == null || !material.isBlock()) {
                 logger.warning("Zone '" + id + "': '" + key + "' isn't a block, ignoring it.");
                 continue;
+            }
+            if (PARTLY_SUPPORTED.contains(material)) {
+                logger.warning("Zone '" + id + "': '" + key + "' is made of many connected pieces and only the"
+                        + " piece that is broken comes back. Leave it out unless that is what you want.");
             }
             ConfigurationSection rule = blocks.getConfigurationSection(key);
             List<ItemStack> drops = new ArrayList<>();

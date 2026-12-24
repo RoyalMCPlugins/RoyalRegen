@@ -1,5 +1,8 @@
 package com.mystipixel.royalregen;
 
+import com.destroystokyo.paper.event.block.BlockDestroyEvent;
+import io.papermc.paper.event.block.PlayerShearBlockEvent;
+import io.papermc.paper.event.player.PlayerItemFrameChangeEvent;
 import org.bukkit.GameMode;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
@@ -15,9 +18,13 @@ import org.bukkit.block.data.type.Bed;
 import org.bukkit.block.data.type.Stairs;
 import org.bukkit.block.data.type.TrapDoor;
 import org.bukkit.Location;
+import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
+import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.Player;
+import org.bukkit.entity.Projectile;
+import org.bukkit.event.Cancellable;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -28,12 +35,17 @@ import org.bukkit.event.block.BlockFadeEvent;
 import org.bukkit.event.block.BlockPlaceEvent;
 import org.bukkit.event.block.LeavesDecayEvent;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
+import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityInteractEvent;
 import org.bukkit.event.entity.EntityPlaceEvent;
+import org.bukkit.event.hanging.HangingBreakByEntityEvent;
+import org.bukkit.event.hanging.HangingBreakEvent;
 import org.bukkit.event.hanging.HangingPlaceEvent;
 import org.bukkit.event.player.PlayerBucketEmptyEvent;
 import org.bukkit.event.player.PlayerBucketEvent;
+import org.bukkit.event.player.PlayerArmorStandManipulateEvent;
 import org.bukkit.event.player.PlayerBucketFillEvent;
+import org.bukkit.event.player.PlayerHarvestBlockEvent;
 import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
@@ -90,6 +102,8 @@ public final class RegenListener implements Listener {
     private Block treeCheckBlock;
     private int treeCheckTick;
     private boolean treeCheckResult;
+    // the tick an editor last broke or placed in a zone; pops in that tick are theirs
+    private int editorEditTick = -1;
 
     public RegenListener(RoyalRegenPlugin plugin) {
         this.plugin = plugin;
@@ -118,6 +132,12 @@ public final class RegenListener implements Listener {
         }
         if (plugin.regen().isPending(block)) {
             event.setCancelled(true);
+            return;
+        }
+        if (rule.brush() != null) {
+            // digging it out would empty the dig spot for its whole timer and pay nothing
+            event.setCancelled(true);
+            tell(player, "brush-only");
             return;
         }
         if (rule.requireMature() && !isMature(block)) {
@@ -330,6 +350,11 @@ public final class RegenListener implements Listener {
         }
         Player player = event.getPlayer();
         if (editing(player)) {
+            // the admin is changing the zone: a pending restore here would undo their edit
+            if (!event.isCancelled()) {
+                plugin.regen().forget(block);
+                editorEditTick = plugin.getServer().getCurrentTick();
+            }
             return;
         }
         Zone.Rule rule = zone.rule(block.getType());
@@ -349,6 +374,7 @@ public final class RegenListener implements Listener {
         event.setCancelled(false);
 
         plugin.regen().harvest(block, rule.regenMillis(), rule.placeholder());
+        harvestOtherHalf(zone, block, rule.regenMillis());
         harvestStackAbove(zone, block, rule.regenMillis());
 
         if (rule.fell() && !felling) {
@@ -473,6 +499,45 @@ public final class RegenListener implements Listener {
         return MULTI_BLOCK.contains(type) || name.endsWith("_BED") || name.endsWith("_DOOR");
     }
 
+    // Breaking the top of a tall flower clears the bottom without any event, so record the other half here.
+    // Breaking the bottom pops the top, which onPhysicsPop would catch, but it is recorded here too so both
+    // halves share one timer for certain.
+    private void harvestOtherHalf(Zone zone, Block block, long regenMillis) {
+        if (!(block.getBlockData() instanceof Bisected half) || block.getBlockData() instanceof Stairs
+                || block.getBlockData() instanceof TrapDoor) {
+            return;
+        }
+        Block other = block.getRelative(half.getHalf() == Bisected.Half.TOP ? BlockFace.DOWN : BlockFace.UP);
+        if (other.getType() == block.getType() && zone.contains(other)) {
+            plugin.regen().harvest(other, regenMillis);
+        }
+    }
+
+    /**
+     * Something next to a harvested block lost its support: a torch, rail, lantern or painting's wall, a
+     * vine below a cut one, cocoa on a felled log, the top of a tall flower. Vanilla destroys it with no
+     * break event, so it never came back. It is recorded with the timer of the pending block beside it, so
+     * both return together, and an unlisted one drops nothing (it is coming back). Pops with no pending
+     * neighbour are left alone: those come from an admin's edit or from outside the zone.
+     */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onPhysicsPop(BlockDestroyEvent event) {
+        Block block = event.getBlock();
+        Zone zone = plugin.zoneAt(block);
+        if (zone == null || plugin.regen().isPending(block) || block.getType().isAir()
+                || plugin.getServer().getCurrentTick() == editorEditTick) {
+            return;                                 // an admin's edit pops things as vanilla does
+        }
+        long due = plugin.regen().latestNeighbourDue(block);
+        if (due < 0) {
+            return;
+        }
+        plugin.regen().harvestUntil(block, due);
+        if (zone.rule(block.getType()) == null) {
+            event.setWillDrop(false);
+        }
+    }
+
     // the blocks above pop on physics without an event, so record them here or only one comes back
     private void harvestStackAbove(Zone zone, Block block, long regenMillis) {
         if (!STACKED.contains(block.getType())) {
@@ -485,10 +550,160 @@ public final class RegenListener implements Listener {
         }
     }
 
+    /**
+     * Picking sweet berries or glow berries by right-click is a harvest that never breaks the block. Unlisted
+     * or still-waiting plants are refused. A listed ripe one is recorded as it is now and comes back ripe on
+     * its timer; a configured {@code drops:} list replaces the berries.
+     */
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onPick(PlayerHarvestBlockEvent event) {
+        Block block = event.getHarvestedBlock();
+        Zone zone = plugin.zoneAt(block);
+        Player player = event.getPlayer();
+        if (zone == null || editing(player)) {
+            return;
+        }
+        Zone.Rule rule = zone.rule(block.getType());
+        if (rule == null) {
+            event.setCancelled(true);
+            refuse(player, zone);
+            return;
+        }
+        if (plugin.regen().isPending(block)) {
+            event.setCancelled(true);
+            return;
+        }
+        if (rule.requireMature() && !isMature(block)) {
+            event.setCancelled(true);
+            tell(player, "not-grown");
+            return;
+        }
+        plugin.regen().harvest(block, rule.regenMillis());
+        if (!rule.drops().isEmpty()) {
+            event.getItemsHarvested().clear();
+            for (ItemStack drop : rule.drops()) {
+                event.getItemsHarvested().add(drop.clone());
+            }
+        }
+    }
+
+    // Brushing a suspicious block without a brush rule turned it into plain sand for good. Each dust stage
+    // is an EntityChangeBlockEvent, so cancelling the first stops the brush.
+    @EventHandler(priority = EventPriority.HIGH, ignoreCancelled = true)
+    public void onBrushDeny(EntityChangeBlockEvent event) {
+        if (!(event.getEntity() instanceof Player player) || editing(player)) {
+            return;
+        }
+        Block block = event.getBlock();
+        if (!(block.getBlockData() instanceof Brushable)) {
+            return;
+        }
+        Zone zone = plugin.zoneAt(block);
+        if (zone == null) {
+            return;
+        }
+        Zone.Rule rule = zone.rule(block.getType());
+        if (rule == null || rule.brush() == null || plugin.regen().isPending(block)) {
+            event.setCancelled(true);
+            if (notice(player)) {
+                refuse(player, zone);
+            }
+        }
+    }
+
+    // shears carve pumpkins (and drop seeds) in place, without a break
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onShearBlock(PlayerShearBlockEvent event) {
+        if (!editing(event.getPlayer()) && plugin.zoneAt(event.getBlock()) != null) {
+            event.setCancelled(true);
+            plugin.messages().send(event.getPlayer(), "no-building");
+        }
+    }
+
+    // Item frames, paintings and armour stands are entities, so no block rule covers them. In a zone only an
+    // editor may break, empty, fill or turn them. Breaks from any other cause (a blast, the wall behind a
+    // painting being mined) are refused too: the wall comes back, the painting would not.
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onHangingBreak(HangingBreakEvent event) {
+        if (plugin.zoneAt(event.getEntity().getLocation()) == null) {
+            return;
+        }
+        Player player = event instanceof HangingBreakByEntityEvent byEntity ? responsible(byEntity.getRemover())
+                : null;
+        if (player != null && editing(player)) {
+            return;
+        }
+        event.setCancelled(true);
+        if (player != null && notice(player)) {
+            plugin.messages().send(player, "no-building");
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onFrameChange(PlayerItemFrameChangeEvent event) {
+        denyEntityEdit(event.getPlayer(), event.getItemFrame(), event);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onArmorStandEdit(PlayerArmorStandManipulateEvent event) {
+        denyEntityEdit(event.getPlayer(), event.getRightClicked(), event);
+    }
+
+    // hitting a frame knocks its item out; hitting an armour stand breaks it
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onDecorationHit(EntityDamageByEntityEvent event) {
+        Entity target = event.getEntity();
+        if (!(target instanceof ItemFrame) && !(target instanceof ArmorStand)) {
+            return;
+        }
+        Player player = responsible(event.getDamager());
+        if (player != null) {
+            denyEntityEdit(player, target, event);
+        } else if (plugin.zoneAt(target.getLocation()) != null) {
+            event.setCancelled(true);
+        }
+    }
+
+    private void denyEntityEdit(Player player, Entity target, Cancellable event) {
+        if (editing(player) || plugin.zoneAt(target.getLocation()) == null) {
+            return;
+        }
+        event.setCancelled(true);
+        if (notice(player)) {
+            plugin.messages().send(player, "no-building");
+        }
+    }
+
+    // the player behind a hit or a removal: themselves, or the shooter of their arrow
+    private static Player responsible(Entity cause) {
+        if (cause instanceof Player player) {
+            return player;
+        }
+        if (cause instanceof Projectile projectile && projectile.getShooter() instanceof Player shooter) {
+            return shooter;
+        }
+        return null;
+    }
+
+    // some refusals fire many times a second (each brush stage, each hit); say so once every 2 seconds
+    private final Map<java.util.UUID, Long> lastNotice = new java.util.HashMap<>();
+
+    private boolean notice(Player player) {
+        long now = System.currentTimeMillis();
+        Long last = lastNotice.get(player.getUniqueId());
+        if (last != null && now - last < 2000) {
+            return false;
+        }
+        lastNotice.put(player.getUniqueId(), now);
+        return true;
+    }
+
     // the area's protection may be opened for harvesting, so building is denied here
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onPlace(BlockPlaceEvent event) {
         if (editing(event.getPlayer())) {
+            plugin.regen().forget(event.getBlock());     // the admin's block stays
+            editorEditTick = plugin.getServer().getCurrentTick();
             return;
         }
         if (plugin.zoneAt(event.getBlock()) != null) {
@@ -604,6 +819,7 @@ public final class RegenListener implements Listener {
     @EventHandler(priority = EventPriority.MONITOR)
     public void onQuit(PlayerQuitEvent event) {
         plugin.discovery().forget(event.getPlayer());
+        lastNotice.remove(event.getPlayer().getUniqueId());
     }
 
     private static boolean isMature(Block block) {

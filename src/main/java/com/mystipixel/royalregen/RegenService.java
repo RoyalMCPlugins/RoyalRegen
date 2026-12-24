@@ -49,6 +49,10 @@ public final class RegenService {
         Spot below() {
             return new Spot(world, x, y - 1, z);
         }
+
+        Spot above() {
+            return new Spot(world, x, y + 1, z);
+        }
     }
 
     /**
@@ -57,7 +61,12 @@ public final class RegenService {
      */
     static final Set<Material> STACKED = EnumSet.of(Material.SUGAR_CANE, Material.CACTUS,
             Material.BAMBOO, Material.KELP, Material.KELP_PLANT,
-            Material.TWISTING_VINES, Material.TWISTING_VINES_PLANT);
+            Material.TWISTING_VINES, Material.TWISTING_VINES_PLANT, Material.BIG_DRIPLEAF,
+            Material.BIG_DRIPLEAF_STEM);
+
+    /** Plants that hang from the block above: the same as {@link #STACKED}, upside down. */
+    static final Set<Material> HANGING = EnumSet.of(Material.WEEPING_VINES, Material.WEEPING_VINES_PLANT,
+            Material.CAVE_VINES, Material.CAVE_VINES_PLANT);
 
     private final RoyalRegenPlugin plugin;
     private final Map<Spot, Pending> pending = new LinkedHashMap<>();
@@ -116,6 +125,72 @@ public final class RegenService {
     }
 
     /**
+     * Record a block that is about to be destroyed by physics because something next to it was harvested,
+     * due back at {@code dueAt}. Nothing stands in for it.
+     */
+    public void harvestUntil(Block block, long dueAt) {
+        Spot key = Spot.of(block);
+        if (pending.containsKey(key)) {
+            return;
+        }
+        pending.put(key, Pending.of(key, block.getBlockData(), dueAt));
+        dirty = true;
+    }
+
+    /** The latest due time of a pending block touching this one on any face, or -1 when none is pending. */
+    public long latestNeighbourDue(Block block) {
+        Spot at = Spot.of(block);
+        long latest = -1;
+        for (int[] d : FACES) {
+            Pending neighbour = pending.get(new Spot(at.world(), at.x() + d[0], at.y() + d[1], at.z() + d[2]));
+            if (neighbour != null && neighbour.dueAt() > latest) {
+                latest = neighbour.dueAt();
+            }
+        }
+        return latest;
+    }
+
+    private static final int[][] FACES = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+
+    /** Drop the pending restore at this block, if any, so an admin's edit there is kept. */
+    public boolean forget(Block block) {
+        if (pending.remove(Spot.of(block)) == null) {
+            return false;
+        }
+        dirty = true;
+        return true;
+    }
+
+    /** Put back every pending block in this zone now, whatever its timer says. Unloaded chunks stay pending. */
+    public int restoreZone(Zone zone) {
+        int n = 0;
+        var it = pending.entrySet().iterator();
+        while (it.hasNext()) {
+            var entry = it.next();
+            Spot at = entry.getKey();
+            if (zone.contains(at.world(), at.x(), at.y(), at.z()) && restore(at, entry.getValue().original())) {
+                it.remove();
+                n++;
+            }
+        }
+        if (n > 0) {
+            dirty = true;
+        }
+        return n;
+    }
+
+    /** Forget every pending block in this zone without restoring it: the spots keep what is there now. */
+    public int clearZone(Zone zone) {
+        int before = pending.size();
+        pending.keySet().removeIf(at -> zone.contains(at.world(), at.x(), at.y(), at.z()));
+        int n = before - pending.size();
+        if (n > 0) {
+            dirty = true;
+        }
+        return n;
+    }
+
+    /**
      * A finished brush: schedule the suspicious block's return and stand the placeholder in its place.
      * The block turns into plain sand or gravel rather than air, and is stored with its dusting reset.
      */
@@ -155,7 +230,7 @@ public final class RegenService {
         }
         for (Spot at : restoreOrder(due, pending::containsKey)) {
             // re-checked against the live map: restoreOrder assumes every earlier spot came back
-            if (STACKED.contains(due.get(at)) && pending.containsKey(at.below())) {
+            if (waitsForSupport(at, due.get(at), pending::containsKey)) {
                 continue;
             }
             // only forget it once it is back; unloaded chunks are retried on a later tick
@@ -167,22 +242,47 @@ public final class RegenService {
     }
 
     /**
-     * The due spots to restore this tick, lowest first. A stacked plant waits while the block it stands on
-     * is still pending and not restored earlier in the same pass, so a column never comes back floating
-     * over a gap. Pure, for tests: {@code pending} answers for every pending spot, due or not.
+     * The due spots to restore this tick. A stacked plant waits while the block it stands on is still
+     * pending and not restored earlier in the same pass, and a hanging plant waits the same way for the
+     * block it hangs from, so a column never comes back floating over a gap. Standing blocks go lowest
+     * first, then hanging ones highest first. Pure, for tests: {@code pending} answers for every pending
+     * spot, due or not.
      */
     static List<Spot> restoreOrder(Map<Spot, Material> due, Predicate<Spot> pending) {
         List<Spot> sorted = new ArrayList<>(due.keySet());
         sorted.sort(Comparator.comparingInt(Spot::y));
         Set<Spot> order = new LinkedHashSet<>();
         for (Spot at : sorted) {
+            Material type = due.get(at);
+            if (HANGING.contains(type)) {
+                continue;
+            }
             Spot below = at.below();
-            if (STACKED.contains(due.get(at)) && pending.test(below) && !order.contains(below)) {
+            if (STACKED.contains(type) && pending.test(below) && !order.contains(below)) {
+                continue;
+            }
+            order.add(at);
+        }
+        for (int i = sorted.size() - 1; i >= 0; i--) {
+            Spot at = sorted.get(i);
+            if (!HANGING.contains(due.get(at))) {
+                continue;
+            }
+            Spot above = at.above();
+            if (pending.test(above) && !order.contains(above)) {
                 continue;
             }
             order.add(at);
         }
         return List.copyOf(order);
+    }
+
+    // whether the block this plant grows on (or hangs from) is still waiting to return
+    static boolean waitsForSupport(Spot at, Material type, Predicate<Spot> pending) {
+        if (STACKED.contains(type)) {
+            return pending.test(at.below());
+        }
+        return HANGING.contains(type) && pending.test(at.above());
     }
 
     /**
