@@ -1,5 +1,6 @@
 package com.mystipixel.royalregen;
 
+import com.mystipixel.royalregen.api.RegenRestoreEvent;
 import com.mystipixel.royalregen.util.DataFiles;
 import com.mystipixel.royalregen.util.SnapshotWriter;
 import org.bukkit.GameMode;
@@ -79,6 +80,18 @@ public final class RegenService {
     private final RoyalRegenPlugin plugin;
     private final Map<Spot, Pending> pending = new LinkedHashMap<>();
 
+    // fired after the pass that restored them: a listener may harvest or clear blocks itself
+    private final List<RegenRestoreEvent> restored = new ArrayList<>();
+
+    private void announceRestored() {
+        if (restored.isEmpty()) {
+            return;
+        }
+        List<RegenRestoreEvent> events = List.copyOf(restored);
+        restored.clear();
+        events.forEach(RegenRestoreEvent::callEvent);
+    }
+
     // set on every change to pending; the write-behind save only snapshots when true
     private boolean dirty;
     private SnapshotWriter<List<String>> writer;
@@ -89,6 +102,11 @@ public final class RegenService {
 
     public int pendingCount() {
         return pending.size();
+    }
+
+    public int pendingCount(Zone zone) {
+        return (int) pending.keySet().stream()
+                .filter(at -> zone.contains(at.world(), at.x(), at.y(), at.z())).count();
     }
 
     public boolean isPending(Block block) {
@@ -246,6 +264,7 @@ public final class RegenService {
         if (n > 0) {
             dirty = true;
         }
+        announceRestored();
         return n;
     }
 
@@ -309,6 +328,7 @@ public final class RegenService {
                 dirty = true;
             }
         }
+        announceRestored();
     }
 
     // someone standing in the hole they mined would be walled in and suffocate, so it waits for them to leave
@@ -519,6 +539,11 @@ public final class RegenService {
         Block block = world.getBlockAt(at.x(), at.y(), at.z());
         block.setBlockData(original, false);
         joinColumn(block, original.getMaterial());
+        // most servers have no listener, and a mine can bring back thousands at once
+        if (plugin.isEnabled() && RegenRestoreEvent.getHandlerList().getRegisteredListeners().length > 0) {
+            Zone zone = plugin.zoneAt(block);
+            restored.add(new RegenRestoreEvent(block, zone == null ? null : zone.id()));
+        }
         return true;
     }
 

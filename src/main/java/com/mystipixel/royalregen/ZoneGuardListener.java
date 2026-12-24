@@ -1,7 +1,6 @@
 package com.mystipixel.royalregen;
 
 import org.bukkit.ExplosionResult;
-import org.bukkit.GameMode;
 import org.bukkit.Material;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
@@ -375,6 +374,6 @@ public final class ZoneGuardListener implements Listener {
     }
 
     private static boolean editing(Player player) {
-        return player.getGameMode() == GameMode.CREATIVE || player.hasPermission(RegenListener.BYPASS);
+        return RegenListener.editing(player);
     }
 }

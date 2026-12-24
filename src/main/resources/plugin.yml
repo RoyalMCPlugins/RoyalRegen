@@ -7,14 +7,15 @@ description: Regenerating blocks in defined zones, so farms and mines can be har
 # Loaded after WorldGuard where present, so this plugin's listener can carve out its exception.
 softdepend:
   - WorldGuard
+  - PlaceholderAPI
 commands:
   royalregen:
     description: RoyalRegen admin tools.
-    usage: /royalregen reload|status|pos1|pos2|create <id> [regen-seconds]|restore <zone>|clear <zone>
+    usage: /royalregen reload|status|wand|pos1|pos2|create|info|show|redefine|addblock|removeblock|restore|clear|delete|bypass
     aliases: [rregen, regen]
 permissions:
   royalregen.admin:
-    description: Reload RoyalRegen and view its status.
+    description: Every /royalregen command.
     default: op
   royalregen.fell:
     description: Bring a whole tree down by breaking one of its logs.

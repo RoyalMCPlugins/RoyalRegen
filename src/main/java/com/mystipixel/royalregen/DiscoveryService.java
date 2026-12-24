@@ -1,5 +1,6 @@
 package com.mystipixel.royalregen;
 
+import com.mystipixel.royalregen.api.ZoneEnterEvent;
 import com.mystipixel.royalregen.util.DataFiles;
 import com.mystipixel.royalregen.util.SnapshotWriter;
 import com.mystipixel.royalregen.util.Text;
@@ -56,12 +57,13 @@ public final class DiscoveryService {
             return;
         }
         currentZone.put(player.getUniqueId(), now);
-        announce(player, zone);
+        new ZoneEnterEvent(player, zone.id(), announce(player, zone)).callEvent();
     }
 
-    private void announce(Player player, Zone zone) {
+    // whether this was their first visit
+    private boolean announce(Player player, Zone zone) {
         if (!zone.announce()) {
-            return;
+            return false;
         }
         Set<String> found = discovered.computeIfAbsent(player.getUniqueId(), id -> new HashSet<>());
         boolean first = found.add(zone.id());
@@ -76,12 +78,19 @@ public final class DiscoveryService {
                 Text.chat(sub),
                 Title.Times.times(Duration.ofMillis(300), Duration.ofMillis(first ? 2500 : 1200),
                         Duration.ofMillis(500))));
+        return first;
     }
 
-    /** How many zones this player has found, for a future progress display. */
+    /** How many of the zones that can be discovered today this player has found. */
     public int discoveredCount(UUID player) {
         Set<String> found = discovered.get(player);
-        return found == null ? 0 : found.size();
+        return found == null ? 0
+                : (int) plugin.zones().stream().filter(z -> z.announce() && found.contains(z.id())).count();
+    }
+
+    /** How many loaded zones can be discovered. */
+    public int discoverable() {
+        return (int) plugin.zones().stream().filter(Zone::announce).count();
     }
 
     public void forget(Player player) {

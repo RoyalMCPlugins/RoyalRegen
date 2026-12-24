@@ -6,6 +6,7 @@ import com.mystipixel.royalcommon.config.Yaml;
 import com.mystipixel.royalcommon.util.StartupLock;
 import com.mystipixel.royalregen.command.RoyalRegenCommand;
 import com.mystipixel.royalregen.message.MessageManager;
+import com.mystipixel.royalregen.hook.RegenPlaceholders;
 import com.mystipixel.royalregen.util.DataFiles;
 import org.bstats.bukkit.Metrics;
 import org.bstats.charts.SimplePie;
@@ -81,6 +82,9 @@ public final class RoyalRegenPlugin extends JavaPlugin {
         getServer().getScheduler().runTaskTimer(this, discovery::save, 100L, 100L);
 
         setupMetrics();
+        if (getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
+            new RegenPlaceholders(this).register();
+        }
 
         if (configProblem != null && !lock.isLocked()) {
             getLogger().severe("RoyalRegen enabled with " + zones.size() + " zone(s) from the last config that"
