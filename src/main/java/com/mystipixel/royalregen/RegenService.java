@@ -7,15 +7,16 @@ import org.bukkit.GameMode;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
-import org.bukkit.block.data.type.Wall;
-import org.bukkit.block.data.MultipleFacing;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.Ageable;
 import org.bukkit.block.data.Bisected;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.block.data.Brushable;
 import org.bukkit.block.data.Lightable;
+import org.bukkit.block.data.MultipleFacing;
+import org.bukkit.block.data.Orientable;
 import org.bukkit.block.data.type.CaveVinesPlant;
+import org.bukkit.block.data.type.Wall;
 import org.bukkit.configuration.InvalidConfigurationException;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.entity.Player;
@@ -172,7 +173,15 @@ public final class RegenService {
         Zone zone = plugin.zoneAt(block);
         Material next = zone == null ? original.getMaterial()
                 : zone.returning(original.getMaterial(), ThreadLocalRandom.current().nextDouble());
-        return next == original.getMaterial() ? original : next.createBlockData();
+        if (next == original.getMaterial()) {
+            return original;
+        }
+        BlockData other = next.createBlockData();
+        if (other instanceof Orientable turned && original instanceof Orientable before
+                && turned.getAxes().contains(before.getAxis())) {
+            turned.setAxis(before.getAxis());
+        }
+        return other;
     }
 
     // Harvestable fences, panes and walls next to a harvested block, as they were while it stood. Vanilla
@@ -187,17 +196,21 @@ public final class RegenService {
             BlockFace.SOUTH, new int[]{0, 1}, BlockFace.EAST, new int[]{1, 0}, BlockFace.WEST, new int[]{-1, 0});
 
     // the block at this spot is back: whatever was joined to it and is still standing joins it again
-    private void rejoin(World world, Spot at) {
-        if (shapes.isEmpty()) {
-            return;
-        }
+    private void rejoin(World world, Spot at, BlockData returned) {
         SIDES.forEach((face, d) -> {
             Spot beside = new Spot(at.world(), at.x() + d[0], at.y(), at.z() + d[1]);
-            BlockData shape = shapes.get(beside);
-            if (shape == null || !world.isChunkLoaded(beside.x() >> 4, beside.z() >> 4)) {
+            if (!world.isChunkLoaded(beside.x() >> 4, beside.z() >> 4)) {
                 return;
             }
+            BlockData shape = shapes.get(beside);
             Block block = world.getBlockAt(beside.x(), beside.y(), beside.z());
+            if (shape == null) {
+                // shapes don't outlive a restart, but a returning fence still knows its own sides
+                if (RegenListener.joinedTo(returned, face) && !pending.containsKey(beside)) {
+                    joinTo(block, face.getOppositeFace(), returned, face);
+                }
+                return;
+            }
             boolean allBack = SIDES.values().stream()
                     .map(s -> new Spot(at.world(), beside.x() + s[0], at.y(), beside.z() + s[1]))
                     .noneMatch(s -> !s.equals(at) && pending.containsKey(s));
@@ -218,6 +231,27 @@ public final class RegenService {
             }
             block.setBlockData(now, false);
         });
+    }
+
+    // gives a listed fence, pane or wall the side its returned neighbour has towards it
+    private void joinTo(Block block, BlockFace side, BlockData returned, BlockFace face) {
+        Zone zone = plugin.zoneAt(block);
+        if (zone == null || zone.rule(block.getType()) == null) {
+            return;
+        }
+        BlockData now = block.getBlockData();
+        if (RegenListener.joinedTo(now, side)) {
+            return;
+        }
+        if (now instanceof MultipleFacing sides && returned instanceof MultipleFacing
+                && sides.getAllowedFaces().contains(side)) {
+            sides.setFace(side, true);
+        } else if (now instanceof Wall wall) {
+            wall.setHeight(side, returned instanceof Wall other ? other.getHeight(face) : Wall.Height.LOW);
+        } else {
+            return;
+        }
+        block.setBlockData(now, false);
     }
 
     /**
@@ -607,7 +641,7 @@ public final class RegenService {
         Block block = world.getBlockAt(at.x(), at.y(), at.z());
         block.setBlockData(original, false);
         joinColumn(block, original.getMaterial());
-        rejoin(world, at);
+        rejoin(world, at, original);
         Zone zone = plugin.zoneAt(block);
         if (zone != null && zone.returnEffect() != null) {
             back.computeIfAbsent(zone.returnEffect(), effect -> new ArrayList<>()).add(block);

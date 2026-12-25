@@ -57,14 +57,15 @@ public record ReturnEffect(Particle particle, int count, String sound, float vol
 
     /** Play for blocks that came back together: one sound per chunk, and a limited number of particle bursts. */
     void play(List<Block> blocks) {
-        Set<Long> heard = new HashSet<>();
+        Set<List<Object>> heard = new HashSet<>();
         int shown = 0;
         for (Block block : blocks) {
             Location middle = block.getLocation().add(0.5, 0.5, 0.5);
             if (particle != null && shown++ < MOST_PARTICLES_AT_ONCE) {
                 block.getWorld().spawnParticle(particle, middle, count, 0.4, 0.4, 0.4, 0);
             }
-            if (sound != null && heard.add(ZoneIndex.chunkKey(block.getX() >> 4, block.getZ() >> 4))) {
+            if (sound != null && heard.add(List.of(block.getWorld().getUID(),
+                    block.getX() >> 4, block.getZ() >> 4))) {
                 block.getWorld().playSound(middle, sound, SoundCategory.BLOCKS, volume, pitch);
             }
         }

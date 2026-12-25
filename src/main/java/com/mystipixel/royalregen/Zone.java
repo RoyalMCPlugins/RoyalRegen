@@ -185,9 +185,14 @@ public final class Zone {
             if (rule != null && rule.isList("drops")) {
                 List<?> written = rule.getList("drops", List.of());
                 boolean vanilla = false;
+                boolean air = false;
                 for (Object raw : written) {
                     if (raw instanceof String line && line.strip().equalsIgnoreCase(ZoneDrop.VANILLA)) {
                         vanilla = true;
+                        continue;
+                    }
+                    if (raw instanceof String line && line.strip().matches("(?i)(minecraft:)?air(:.*)?")) {
+                        air = true;                 // an older way to write []
                         continue;
                     }
                     ZoneDrop drop = ZoneDrop.load(raw, "Zone '" + id + "' " + key + ": ", logger);
@@ -196,7 +201,7 @@ public final class Zone {
                     }
                 }
                 // [] means no drops; a list with only mistakes in it keeps the vanilla ones
-                replaceDrops = !vanilla && (written.isEmpty() || !drops.isEmpty());
+                replaceDrops = !vanilla && (written.isEmpty() || air || !drops.isEmpty());
             }
             boolean mature = rule == null
                     ? isCrop(material)

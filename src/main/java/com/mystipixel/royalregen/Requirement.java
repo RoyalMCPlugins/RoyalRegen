@@ -124,6 +124,9 @@ public record Requirement(Set<String> tools, String permission, Condition condit
             }
         }
         String permission = row.get("permission") == null ? null : row.get("permission").toString().strip();
+        if (row.containsKey("permission") && (permission == null || permission.isEmpty())) {
+            problem = "its permission is empty";
+        }
         Condition condition = null;
         if (row.containsKey("condition")) {
             condition = Condition.parse(String.valueOf(row.get("condition")));
@@ -150,7 +153,7 @@ public record Requirement(Set<String> tools, String permission, Condition condit
             return tagged(name.substring(1));
         }
         if (name.contains(":") && !name.startsWith("minecraft:")) {
-            return Set.of(name);
+            return name.startsWith("ecoitems:") ? Set.of(name) : Set.of();
         }
         Material material = Zone.material(name);
         if (material != null && material.isItem() && !material.isAir()) {
@@ -176,7 +179,7 @@ public record Requirement(Set<String> tools, String permission, Condition condit
     boolean met(String toolId, String itemKey, Predicate<String> hasPermission, UnaryOperator<String> placeholders) {
         return !unusable
                 && (tools == null || tools.contains(toolId) || tools.contains(itemKey))
-                && (permission == null || permission.isEmpty() || hasPermission.test(permission))
+                && (permission == null || hasPermission.test(permission))
                 && (condition == null || condition.holds(placeholders));
     }
 }

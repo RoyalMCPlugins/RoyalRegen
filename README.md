@@ -128,7 +128,7 @@ blocks:
   %z% %above_y% %world% %tool%`.
 - `ecoitems:<id>` needs EcoItems. The console names any id it can't find.
 - The items go through the same event as normal block drops, so telekinesis, drop multipliers and sacks
-  work on them. Fortune only touches entries with `fortune: true`.
+  work on them. Ores still give their normal XP, and `xp` adds to it. Fortune only touches entries with `fortune: true`.
 - `chance`, `xp` and `commands` also work for berries picked by hand.
 
 ## Requirements
