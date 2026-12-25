@@ -337,6 +337,9 @@ starts with one, the plugin runs on `config.last-good.yml`, a copy it keeps of t
 and tells admins when they join. Without that copy it closes the worlds named in the file to building until
 the config is fixed.
 
+**An update adds its new settings to config.yml** at startup, with their comments. Your own lines are not changed,
+nothing is added to `zones`, and the file from before is kept as `config.yml.bak-<date>`.
+
 **A block doesn't return on top of a player.** It waits until nobody stands in the spot.
 
 **Pending blocks are restored on shutdown** where their chunk is loaded, so a restart never leaves a field
