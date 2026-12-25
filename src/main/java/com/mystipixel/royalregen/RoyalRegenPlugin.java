@@ -1,5 +1,6 @@
 package com.mystipixel.royalregen;
 
+import com.mystipixel.royalcommon.config.MissingKeys;
 import com.mystipixel.royalcommon.config.BadYamlException;
 import com.mystipixel.royalcommon.config.ConfigFile;
 import com.mystipixel.royalcommon.config.Yaml;
@@ -175,6 +176,7 @@ public final class RoyalRegenPlugin extends JavaPlugin {
     private void loadAtStartup() {
         try {
             config.load();
+            MissingKeys.in(config).applyAndLog();   // never the example zones: see noDefaultsUnder
             useConfig();
         } catch (BadYamlException broken) {
             configProblem = broken.getMessage();
