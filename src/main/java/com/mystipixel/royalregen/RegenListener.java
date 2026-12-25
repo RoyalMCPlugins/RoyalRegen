@@ -1012,6 +1012,7 @@ public final class RegenListener implements Listener {
             return;
         }
         event.setUseItemInHand(Event.Result.DENY);
+        event.setUseInteractedBlock(Event.Result.DENY);
     }
 
     // Right-clicks that change or use up a zone's block without a break or a block-change event. Doors,
@@ -1031,7 +1032,8 @@ public final class RegenListener implements Listener {
         if (item) {
             event.setUseItemInHand(Event.Result.DENY);
         }
-        if (used) {
+        if (item || used) {
+            // for an item too: in some versions the block handles the click with that item itself
             event.setUseInteractedBlock(Event.Result.DENY);
         }
         // someone eating or drinking while looking at a cauldron isn't trying to change it
@@ -1074,6 +1076,7 @@ public final class RegenListener implements Listener {
                 || block.getType() == Material.END_PORTAL_FRAME && held == Material.ENDER_EYE
                 || (block.getType() == Material.SPAWNER || block.getType() == Material.TRIAL_SPAWNER)
                 && held.name().endsWith("_SPAWN_EGG")
+                || block.getType() == Material.PUMPKIN && held == Material.SHEARS
                 || held == Material.SHEARS && switch (block.getType()) {    // the tip would never grow again
                     case KELP, WEEPING_VINES, TWISTING_VINES -> true;
                     case CAVE_VINES -> !((CaveVinesPlant) block.getBlockData()).hasBerries();
