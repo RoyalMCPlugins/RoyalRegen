@@ -1,18 +1,24 @@
 package com.mystipixel.royalregen;
 
+import com.destroystokyo.paper.event.block.AnvilDamagedEvent;
 import com.destroystokyo.paper.event.block.BlockDestroyEvent;
 import com.mystipixel.royalregen.api.RegenHarvestEvent;
+import com.mystipixel.royalregen.hook.Placeholders;
 import io.papermc.paper.event.block.PlayerShearBlockEvent;
+import io.papermc.paper.event.player.PlayerBedFailEnterEvent;
 import io.papermc.paper.event.player.PlayerItemFrameChangeEvent;
+import io.papermc.paper.event.player.PlayerOpenSignEvent;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.NamespacedKey;
 import org.bukkit.Tag;
+import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.BlockState;
 import org.bukkit.block.BrushableBlock;
+import org.bukkit.block.Sign;
 import org.bukkit.block.TileState;
 import org.bukkit.block.data.Ageable;
 import org.bukkit.block.data.Bisected;
@@ -22,12 +28,16 @@ import org.bukkit.block.data.MultipleFacing;
 import org.bukkit.block.data.Rail;
 import org.bukkit.block.data.type.Bed;
 import org.bukkit.block.data.type.CaveVinesPlant;
+import org.bukkit.block.data.type.Lectern;
 import org.bukkit.block.data.type.Stairs;
 import org.bukkit.block.data.type.TrapDoor;
 import org.bukkit.block.data.type.Wall;
+import org.bukkit.enchantments.Enchantment;
 import org.bukkit.entity.ArmorStand;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.EntityType;
+import org.bukkit.entity.ExperienceOrb;
+import org.bukkit.entity.Item;
 import org.bukkit.entity.ItemFrame;
 import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
@@ -60,6 +70,7 @@ import org.bukkit.event.player.PlayerInteractEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerMoveEvent;
 import org.bukkit.event.player.PlayerQuitEvent;
+import org.bukkit.event.player.PlayerTakeLecternBookEvent;
 import org.bukkit.event.player.PlayerTeleportEvent;
 import org.bukkit.event.vehicle.VehicleMoveEvent;
 import org.bukkit.inventory.ItemStack;
@@ -159,6 +170,10 @@ public final class RegenListener implements Listener {
         if (rule.requireLeaves() && !isTree(block)) {
             event.setCancelled(true);
             tell(player, "not-a-tree");
+            return;
+        }
+        if (missing(player, zone, rule, true)) {
+            event.setCancelled(true);
         }
     }
 
@@ -196,6 +211,46 @@ public final class RegenListener implements Listener {
                 plugin.messages().send(player, "no-building");
             }
         }
+    }
+
+    // whether this player lacks something the block or its zone requires, telling them what if asked to
+    private boolean missing(Player player, Zone zone, Zone.Rule rule, boolean say) {
+        return missing(player, player.getInventory().getItemInMainHand(), zone, rule, say);
+    }
+
+    private boolean missing(Player player, ItemStack held, Zone zone, Zone.Rule rule, boolean say) {
+        if (rule.requirements().isEmpty()) {
+            return false;
+        }
+        String tool = toolId(held);
+        String key = held.getType().getKey().toString();
+        for (Requirement requirement : rule.requirements()) {
+            // one with a condition is unusable without PlaceholderAPI, so the hook class isn't touched then
+            if (requirement.met(tool, key, player::hasPermission, text -> Placeholders.fill(player, text))) {
+                continue;
+            }
+            if (say && !felling) {
+                if (requirement.message() != null) {
+                    plugin.messages().sendText(player, requirement.message(), "%zone%", zone.displayName());
+                } else {
+                    plugin.messages().send(player, "requirement", "%zone%", zone.displayName());
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
+    // the item in use (a brush can be in either hand), otherwise the main hand
+    private static ItemStack heldBy(Player player) {
+        ItemStack active = player.getActiveItem();
+        return active.getType().isAir() ? player.getInventory().getItemInMainHand() : active;
+    }
+
+    private static String toolId(ItemStack held) {
+        String ecoId = held.hasItemMeta() ? held.getItemMeta().getPersistentDataContainer()
+                .get(ECOITEMS_TAG, PersistentDataType.STRING) : null;
+        return Brush.toolId(ecoId, held.getType().getKey().toString());
     }
 
     // the zone's own deny-message when it has one, otherwise messages.yml
@@ -409,6 +464,10 @@ public final class RegenListener implements Listener {
         if (rule.requireLeaves() && !isTree(block)) {
             return;
         }
+        if (missing(player, zone, rule, false)) {
+            event.setCancelled(true);       // held at first, but a plugin in between changed that
+            return;
+        }
 
         event.setCancelled(false);
         // Keep vanilla drops unless a list is configured: suppressing them stops BlockDropItemEvent
@@ -451,9 +510,7 @@ public final class RegenListener implements Listener {
         if (rule.fell() && !felling) {
             fellTree(event.getPlayer(), zone, block);
         }
-        for (ItemStack drop : rule.drops()) {
-            block.getWorld().dropItemNaturally(block.getLocation().add(0.5, 0.2, 0.5), drop.clone());
-        }
+        payDrops(event.getPlayer(), block, roll(event.getPlayer(), rule));
         new RegenHarvestEvent(event.getPlayer(), block, zone.id(), RegenHarvestEvent.Cause.BREAK).callEvent();
     }
 
@@ -494,20 +551,9 @@ public final class RegenListener implements Listener {
     }
 
     private void payOut(Player player, Block block, Brush brush) {
-        ItemStack held = player.getActiveItem();
-        if (held.getType().isAir()) {
-            held = player.getInventory().getItemInMainHand();
-        }
-        String ecoId = held.hasItemMeta() ? held.getItemMeta().getPersistentDataContainer()
-                .get(ECOITEMS_TAG, PersistentDataType.STRING) : null;
-        String tool = Brush.toolId(ecoId, held.getType().getKey().toString());
+        String tool = toolId(heldBy(player));
         double bonus = brush.toolBonus(tool);
-
-        Map<String, String> values = Map.of(
-                "player", player.getName(), "uuid", player.getUniqueId().toString(),
-                "x", String.valueOf(block.getX()), "y", String.valueOf(block.getY()),
-                "z", String.valueOf(block.getZ()), "above_y", String.valueOf(block.getY() + 1),
-                "world", block.getWorld().getName(), "tool", tool);
+        Map<String, String> values = commandValues(player, block, tool);
 
         ThreadLocalRandom random = ThreadLocalRandom.current();
         for (Brush.Drop drop : brush.drops()) {
@@ -520,15 +566,96 @@ public final class RegenListener implements Listener {
         }
     }
 
+    private static Map<String, String> commandValues(Player player, Block block, String tool) {
+        return Map.of(
+                "player", player.getName(), "uuid", player.getUniqueId().toString(),
+                "x", String.valueOf(block.getX()), "y", String.valueOf(block.getY()),
+                "z", String.valueOf(block.getZ()), "above_y", String.valueOf(block.getY() + 1),
+                "world", block.getWorld().getName(), "tool", tool);
+    }
+
+    // what one harvest pays out of a drops: list
+    private record Roll(List<ItemStack> items, List<String> commands, int xp) {
+        static final Roll NOTHING = new Roll(List.of(), List.of(), 0);
+    }
+
+    private Roll roll(Player player, Zone.Rule rule) {
+        if (rule.drops().isEmpty()) {
+            return Roll.NOTHING;
+        }
+        ThreadLocalRandom random = ThreadLocalRandom.current();
+        int fortune = player.getInventory().getItemInMainHand().getEnchantmentLevel(Enchantment.FORTUNE);
+        List<ItemStack> items = new ArrayList<>();
+        List<String> commands = new ArrayList<>();
+        int xp = 0;
+        for (ZoneDrop drop : rule.drops()) {
+            if (!Brush.hit(drop.chance(), random.nextDouble())) {
+                continue;
+            }
+            commands.addAll(drop.commands());
+            xp += drop.xp().pick(random.nextDouble());
+            ItemStack item = drop.item() != null ? new ItemStack(drop.item())
+                    : drop.external() != null ? plugin.externalItem(drop.external()) : null;
+            if (item == null) {
+                continue;
+            }
+            int amount = drop.amount().pick(random.nextDouble());
+            if (drop.fortune()) {
+                amount *= ZoneDrop.fortuneMultiplier(fortune, random.nextDouble());
+            }
+            for (int left = amount; left > 0; left -= item.getMaxStackSize()) {
+                items.add(item.asQuantity(Math.min(left, item.getMaxStackSize())));
+            }
+        }
+        return new Roll(items, commands, xp);
+    }
+
+    // Through a BlockDropItemEvent, like the drops of any broken block, so that telekinesis, multipliers,
+    // sacks and contests see them. The server only fires one for drops of its own.
+    private void payDrops(Player player, Block block, Roll roll) {
+        if (!roll.items().isEmpty()) {
+            List<Item> dropped = new ArrayList<>();
+            for (ItemStack stack : roll.items()) {
+                Item item = block.getWorld().createEntity(block.getLocation().add(0.5, 0.2, 0.5), Item.class);
+                item.setItemStack(stack);
+                item.setPickupDelay(10);
+                dropped.add(item);
+            }
+            if (new BlockDropItemEvent(block, block.getState(), player, dropped).callEvent()) {
+                for (Item item : dropped) {
+                    if (!item.isValid()) {          // a listener may add one it already dropped itself
+                        block.getWorld().addEntity(item);
+                    }
+                }
+            } else {
+                dropped.stream().filter(Item::isValid).forEach(Item::remove);
+            }
+        }
+        payRest(player, block, roll);
+    }
+
+    private void payRest(Player player, Block block, Roll roll) {
+        if (roll.xp() > 0) {
+            block.getWorld().spawn(block.getLocation().add(0.5, 0.5, 0.5), ExperienceOrb.class,
+                    orb -> orb.setExperience(roll.xp()));
+        }
+        if (!roll.commands().isEmpty()) {
+            // a tick later: the break isn't finished yet, and a command may move the player or take the tool
+            Map<String, String> values = commandValues(player, block,
+                    toolId(player.getInventory().getItemInMainHand()));
+            plugin.getServer().getScheduler().runTask(plugin, () -> run(roll.commands(), values));
+        }
+    }
+
     private void run(List<String> commands, Map<String, String> values) {
         for (String command : commands) {
             String line = Brush.expand(command, values);
             try {
                 if (!plugin.getServer().dispatchCommand(plugin.getServer().getConsoleSender(), line)) {
-                    plugin.getLogger().warning("Brush command was not recognised: " + line);
+                    plugin.getLogger().warning("Reward command was not recognised: " + line);
                 }
             } catch (RuntimeException e) {
-                plugin.getLogger().warning("Brush command failed (" + line + "): " + e.getMessage());
+                plugin.getLogger().warning("Reward command failed (" + line + "): " + e.getMessage());
             }
         }
     }
@@ -604,6 +731,10 @@ public final class RegenListener implements Listener {
                 continue;
             }
             Zone zone = plugin.zoneAt(next);
+            if (original == null && zone != null && joined && !MULTI_FACE.contains(type) && zone.rule(type) != null) {
+                plugin.regen().rememberShape(next);     // a listed fence can still be harvested meanwhile
+                continue;
+            }
             if (original != null) {
                 // held by two harvested blocks: back too early, it would lose the later one's side again
                 if (lifted || MULTI_FACE.contains(type)) {
@@ -611,18 +742,19 @@ public final class RegenListener implements Listener {
                 }
                 continue;
             }
-            if (zone == null || joined && !MULTI_FACE.contains(type) && zone.rule(type) != null) {
-                continue;                           // a listed fence can still be harvested meanwhile
+            if (zone == null) {
+                continue;
             }
             plugin.regen().harvestUntil(next, due);
-            if (lifted && zone.rule(type) == null) {
+            Zone.Rule rule = zone.rule(type);
+            if (lifted && (rule == null || !rule.requirements().isEmpty())) {
                 next.setType(Material.AIR, false);
             }
         }
     }
 
     /** Whether this vine, fence, pane or wall has a side joined to its neighbour there, which it would lose. */
-    private static boolean joinedTo(BlockData data, BlockFace towards) {
+    static boolean joinedTo(BlockData data, BlockFace towards) {
         if (data instanceof MultipleFacing faces) {
             return faces.getAllowedFaces().contains(towards) && faces.hasFace(towards);
         }
@@ -684,16 +816,17 @@ public final class RegenListener implements Listener {
         }
         if (plugin.regen().isPending(block)) {
             // A piece of the harvested column drops as vanilla does. A seedling standing in for a crop
-            // doesn't, nor an unlisted vine or lichen that lost its last side.
-            if (!plugin.regen().isOriginal(block, data)
-                    || MULTI_FACE.contains(block.getType()) && zone.rule(block.getType()) == null) {
+            // doesn't, nor a vine or lichen that lost its last side and is unlisted or has requirements.
+            Zone.Rule listed = zone.rule(block.getType());
+            if (!plugin.regen().isOriginal(block, data) || MULTI_FACE.contains(block.getType())
+                    && (listed == null || !listed.requirements().isEmpty())) {
                 event.setWillDrop(false);
             }
             plugin.regen().delay(block, due);       // not before the block it hangs on
             return;
         }
         Zone.Rule rule = zone.rule(block.getType());
-        if (rule == null || rule.requireMature() && !isMature(block)
+        if (rule == null || rule.requireMature() && !isMature(block) || !rule.requirements().isEmpty()
                 || block.getState(false) instanceof TileState) {
             event.setCancelled(true);
             return;
@@ -765,6 +898,8 @@ public final class RegenListener implements Listener {
         } else if (rule.requireMature() && !pickable(block)) {
             event.setCancelled(true);
             tell(player, "not-grown");
+        } else if (missing(player, zone, rule, true)) {
+            event.setCancelled(true);
         }
     }
 
@@ -774,22 +909,33 @@ public final class RegenListener implements Listener {
         Zone zone = plugin.zoneAt(event.getHarvestedBlock());
         Zone.Rule rule = zone == null || editing(event.getPlayer()) ? null
                 : pickRule(zone, event.getHarvestedBlock().getType());
-        if (rule != null && rule.replaceDrops()) {
-            event.getItemsHarvested().clear();
-            for (ItemStack drop : rule.drops()) {
-                event.getItemsHarvested().add(drop.clone());
-            }
+        if (rule == null) {
+            return;
         }
+        if (rule.replaceDrops()) {
+            event.getItemsHarvested().clear();
+        }
+        Roll roll = roll(event.getPlayer(), rule);
+        event.getItemsHarvested().addAll(roll.items());
+        picks.put(event, roll);
     }
 
+    // xp and commands wait until no plugin can still cancel the pick
+    private final Map<PlayerHarvestBlockEvent, Roll> picks = new IdentityHashMap<>();
+
     // recorded as it is now, so it comes back ripe
-    @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
+    @EventHandler(priority = EventPriority.MONITOR)
     public void onPickDone(PlayerHarvestBlockEvent event) {
+        Roll roll = picks.remove(event);
+        if (event.isCancelled()) {
+            return;
+        }
         Block block = event.getHarvestedBlock();
         Zone zone = plugin.zoneAt(block);
         Zone.Rule rule = zone == null || editing(event.getPlayer()) ? null : pickRule(zone, block.getType());
         if (rule != null) {
             plugin.regen().harvest(block, rule.regenMillis());
+            payRest(event.getPlayer(), block, roll == null ? Roll.NOTHING : roll);
             new RegenHarvestEvent(event.getPlayer(), block, zone.id(), RegenHarvestEvent.Cause.PICK).callEvent();
         }
     }
@@ -832,6 +978,11 @@ public final class RegenListener implements Listener {
             if (notice(player)) {
                 refuse(player, zone);
             }
+        } else if (missing(player, heldBy(player), zone, rule, false)) {
+            event.setCancelled(true);
+            if (notice(player)) {
+                missing(player, heldBy(player), zone, rule, true);
+            }
         }
     }
 
@@ -861,6 +1012,112 @@ public final class RegenListener implements Listener {
             return;
         }
         event.setUseItemInHand(Event.Result.DENY);
+    }
+
+    // Right-clicks that change or use up a zone's block without a break or a block-change event. Doors,
+    // buttons, levers, containers, beehives and reading a lectern stay usable.
+    @EventHandler(priority = EventPriority.HIGHEST)
+    public void onUse(PlayerInteractEvent event) {
+        Block block = event.getClickedBlock();
+        Player player = event.getPlayer();
+        if (block == null || event.getAction() != Action.RIGHT_CLICK_BLOCK && (event.getAction()
+                != Action.LEFT_CLICK_BLOCK || block.getType() != Material.DRAGON_EGG)
+                || plugin.zoneAt(block) == null || editing(player)) {
+            return;
+        }
+        Material held = event.getItem() == null ? Material.AIR : event.getItem().getType();
+        boolean item = itemChanges(block, held);
+        boolean used = usedUp(block, held);
+        if (item) {
+            event.setUseItemInHand(Event.Result.DENY);
+        }
+        if (used) {
+            event.setUseInteractedBlock(Event.Result.DENY);
+        }
+        // someone eating or drinking while looking at a cauldron isn't trying to change it
+        boolean consuming = (held.isEdible() || held == Material.POTION) && block.getType() != Material.CAKE;
+        if ((item || used) && !consuming && notice(player)) {
+            plugin.messages().send(player, "no-building");
+        }
+    }
+
+    // what the block itself does when clicked
+    private static boolean usedUp(Block block, Material held) {
+        Material type = block.getType();
+        if (Tag.FLOWER_POTS.isTagged(type) || Tag.CANDLE_CAKES.isTagged(type) || Tag.CANDLES.isTagged(type)
+                || Tag.CAULDRONS.isTagged(type) || Tag.WOODEN_SHELVES.isTagged(type)
+                || type.name().endsWith("COPPER_GOLEM_STATUE")) {
+            return true;
+        }
+        if (Tag.BEDS.isTagged(type)) {
+            World.Environment dimension = block.getWorld().getEnvironment();
+            return dimension == World.Environment.NETHER || dimension == World.Environment.THE_END; // it blows up
+        }
+        if (block.getState(false) instanceof Sign) {
+            return held == Material.HONEYCOMB || held == Material.INK_SAC || held == Material.GLOW_INK_SAC
+                    || held.name().endsWith("_DYE");
+        }
+        return switch (type) {
+            case CAKE, CHISELED_BOOKSHELF, DECORATED_POT, JUKEBOX, COMPOSTER, DRAGON_EGG, REPEATER, COMPARATOR,
+                 DAYLIGHT_DETECTOR, REDSTONE_WIRE, NOTE_BLOCK -> true;
+            case TNT -> held == Material.FLINT_AND_STEEL || held == Material.FIRE_CHARGE;
+            case LECTERN -> block.getBlockData() instanceof Lectern lectern && !lectern.hasBook()
+                    && Tag.ITEMS_LECTERN_BOOKS.isTagged(held);
+            case RESPAWN_ANCHOR -> held == Material.GLOWSTONE || !block.getWorld().isRespawnAnchorWorks();
+            default -> false;
+        };
+    }
+
+    // what the held item does to the block
+    private static boolean itemChanges(Block block, Material held) {
+        return Tag.CAMPFIRES.isTagged(block.getType()) && Tag.ITEMS_SHOVELS.isTagged(held)
+                || block.getType() == Material.END_PORTAL_FRAME && held == Material.ENDER_EYE
+                || (block.getType() == Material.SPAWNER || block.getType() == Material.TRIAL_SPAWNER)
+                && held.name().endsWith("_SPAWN_EGG")
+                || held == Material.SHEARS && switch (block.getType()) {    // the tip would never grow again
+                    case KELP, WEEPING_VINES, TWISTING_VINES -> true;
+                    case CAVE_VINES -> !((CaveVinesPlant) block.getBlockData()).hasBerries();
+                    default -> false;
+                };
+    }
+
+    // a bed in a dimension where sleeping blows it up
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onBedFail(PlayerBedFailEnterEvent event) {
+        if (plugin.zoneAt(event.getBed()) != null && !editing(event.getPlayer())) {
+            event.setWillExplode(false);
+        }
+    }
+
+    // using an anvil wears it down, until it is gone
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onAnvilDamage(AnvilDamagedEvent event) {
+        Location at = event.getInventory().getLocation();
+        if (at != null && plugin.zoneAt(at.getBlock()) != null) {
+            event.setCancelled(true);
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onLecternTake(PlayerTakeLecternBookEvent event) {
+        denyChange(event.getPlayer(), event.getLectern().getBlock(), event);
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onSignOpen(PlayerOpenSignEvent event) {
+        if (event.getCause() == PlayerOpenSignEvent.Cause.INTERACT) {
+            denyChange(event.getPlayer(), event.getSign().getBlock(), event);
+        }
+    }
+
+    private void denyChange(Player player, Block block, Cancellable event) {
+        if (editing(player) || plugin.zoneAt(block) == null) {
+            return;
+        }
+        event.setCancelled(true);
+        if (notice(player)) {
+            plugin.messages().send(player, "no-building");
+        }
     }
 
     static boolean tillable(Material type) {

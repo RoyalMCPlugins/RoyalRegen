@@ -1,12 +1,12 @@
 package com.mystipixel.royalregen;
 
+import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.Tag;
 import org.bukkit.block.Block;
 import org.bukkit.block.data.Brushable;
 import org.bukkit.configuration.ConfigurationSection;
-import org.bukkit.inventory.ItemStack;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -24,6 +24,7 @@ public final class Zone {
     /**
      * What one harvestable block gives, and the conditions on taking it.
      *
+     * @param drops         rolled on every harvest, on top of the vanilla drops or instead of them
      * @param replaceDrops  whether {@code drops} stands in for the vanilla ones; with an empty list the
      *                      block gives nothing
      * @param requireMature refuses an unripe plant; defaults on for crops only (see {@link #isCrop})
@@ -33,9 +34,11 @@ public final class Zone {
      * @param placeholder   block shown until it returns (bedrock in a mine), or null for empty.
      *                      Crops ignore it.
      * @param brush         suspicious sand and gravel only: the brush payout, or null for none
+     * @param requirements  what the player needs, the zone's first and then the block's own
      */
-    public record Rule(List<ItemStack> drops, boolean replaceDrops, boolean requireMature, boolean requireLeaves,
-                       long regenMillis, boolean fell, Material placeholder, Brush brush) {
+    public record Rule(List<ZoneDrop> drops, boolean replaceDrops, boolean requireMature, boolean requireLeaves,
+                       long regenMillis, boolean fell, Material placeholder, Brush brush,
+                       List<Requirement> requirements) {
     }
 
     private final String id;
@@ -55,6 +58,12 @@ public final class Zone {
     private final String discoverySubtitle;
     private final Explosions explosions;
     private final String denyMessage;
+    private final Extras extras;
+
+    /** Optional behaviour on return: blocks that take each other's place, and an effect (or null). */
+    record Extras(Map<Material, OreMix> mixes, ReturnEffect effect) {
+        static final Extras NONE = new Extras(Map.of(), null);
+    }
 
     /**
      * What an explosion does to the zone's blocks.
@@ -91,6 +100,15 @@ public final class Zone {
                  int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
                  long regenMillis, Map<Material, Rule> rules, String displayName, boolean announce,
                  String discoveryTitle, String discoverySubtitle, Explosions explosions, String denyMessage) {
+        this(id, world, wholeWorld, minX, minY, minZ, maxX, maxY, maxZ, regenMillis, rules, displayName,
+                announce, discoveryTitle, discoverySubtitle, explosions, denyMessage, Extras.NONE);
+    }
+
+    private Zone(String id, String world, boolean wholeWorld,
+                 int minX, int minY, int minZ, int maxX, int maxY, int maxZ,
+                 long regenMillis, Map<Material, Rule> rules, String displayName, boolean announce,
+                 String discoveryTitle, String discoverySubtitle, Explosions explosions, String denyMessage,
+                 Extras extras) {
         this.id = id;
         this.world = world;
         this.wholeWorld = wholeWorld;
@@ -108,6 +126,7 @@ public final class Zone {
         this.discoverySubtitle = discoverySubtitle;
         this.explosions = explosions;
         this.denyMessage = denyMessage;
+        this.extras = extras;
     }
 
     /** A whole world with nothing harvestable, for one whose zones could not be read. */
@@ -150,6 +169,9 @@ public final class Zone {
         long zoneMillis = millis(sec, 45_000L, id, logger);
         Material zonePlaceholder = placeholder(sec.getString("placeholder"), null, id, logger);
 
+        boolean placeholderApi = Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI");
+        List<Requirement> forZone = Requirement.load(sec, "Zone '" + id + "': ", placeholderApi, logger);
+
         Map<Material, Rule> rules = new LinkedHashMap<>();
         for (String key : blocks.getKeys(false)) {
             Material material = material(key);
@@ -158,23 +180,28 @@ public final class Zone {
                 continue;
             }
             ConfigurationSection rule = blocks.getConfigurationSection(key);
-            List<ItemStack> drops = new ArrayList<>();
+            List<ZoneDrop> drops = new ArrayList<>();
             boolean replaceDrops = false;
             if (rule != null && rule.isList("drops")) {
-                List<String> lines = rule.getStringList("drops");
-                for (String line : lines) {
-                    ItemStack item = parseItem(line, id, logger);
-                    if (item != null) {
-                        drops.add(item);
+                List<?> written = rule.getList("drops", List.of());
+                boolean vanilla = false;
+                boolean air = false;
+                for (Object raw : written) {
+                    if (raw instanceof String line && line.strip().equalsIgnoreCase(ZoneDrop.VANILLA)) {
+                        vanilla = true;
+                        continue;
+                    }
+                    if (raw instanceof String line && line.strip().matches("(?i)(minecraft:)?air(:.*)?")) {
+                        air = true;                 // an older way to write []
+                        continue;
+                    }
+                    ZoneDrop drop = ZoneDrop.load(raw, "Zone '" + id + "' " + key + ": ", logger);
+                    if (drop != null) {
+                        drops.add(drop);
                     }
                 }
-                int written = rule.getList("drops", List.of()).size();
-                if (written > lines.size()) {       // "wheat: 1" is a section to YAML, not a line
-                    logger.warning("Zone '" + id + "': '" + key + "' has drops that can't be read. Write each"
-                            + " as ITEM:amount, with no space after the colon.");
-                }
                 // [] means no drops; a list with only mistakes in it keeps the vanilla ones
-                replaceDrops = written == 0 || !drops.isEmpty();
+                replaceDrops = !vanilla && (written.isEmpty() || air || !drops.isEmpty());
             }
             boolean mature = rule == null
                     ? isCrop(material)
@@ -194,8 +221,12 @@ public final class Zone {
                             + " brush section.");
                 }
             }
+            List<Requirement> requirements = new ArrayList<>(forZone);
+            if (rule != null) {
+                requirements.addAll(Requirement.load(rule, "Zone '" + id + "' " + key + ": ", placeholderApi, logger));
+            }
             rules.put(material, new Rule(List.copyOf(drops), replaceDrops, mature, leaves, ruleMillis, fell, placeholder,
-                    brush));
+                    brush, List.copyOf(requirements)));
         }
         if (rules.isEmpty()) {
             logger.warning("Zone '" + id + "' had no usable blocks, skipping it.");
@@ -217,15 +248,17 @@ public final class Zone {
         }
         // unset falls back to messages.yml; "" silences the refusal for this zone
         String denyMessage = sec.isString("deny-message") ? sec.getString("deny-message") : null;
+        Extras extras = new Extras(OreMix.load(sec.getConfigurationSection("mixes"), id, rules.keySet(), logger),
+                ReturnEffect.load(sec.getConfigurationSection("return-effect"), id, logger));
         if (wholeWorld) {
             return new Zone(id, world, true, 0, 0, 0, 0, 0, 0,
-                    zoneMillis, rules, display, announce, title, subtitle, explosions, denyMessage);
+                    zoneMillis, rules, display, announce, title, subtitle, explosions, denyMessage, extras);
         }
         return new Zone(id, world, false,
                 Math.min(min.getInt("x"), max.getInt("x")), Math.min(min.getInt("y"), max.getInt("y")),
                 Math.min(min.getInt("z"), max.getInt("z")), Math.max(min.getInt("x"), max.getInt("x")),
                 Math.max(min.getInt("y"), max.getInt("y")), Math.max(min.getInt("z"), max.getInt("z")),
-                zoneMillis, rules, display, announce, title, subtitle, explosions, denyMessage);
+                zoneMillis, rules, display, announce, title, subtitle, explosions, denyMessage, extras);
     }
 
     // "none" or "air" means no placeholder; unset falls back
@@ -275,27 +308,6 @@ public final class Zone {
         return direct != null ? direct : Material.matchMaterial(key.toLowerCase(Locale.ROOT));
     }
 
-    private static ItemStack parseItem(String line, String zone, Logger logger) {
-        if (line == null || line.isBlank()) {
-            return null;
-        }
-        String[] parts = line.strip().replaceFirst("(?i)^minecraft:", "").split(":");
-        Material material = Material.matchMaterial(parts[0].trim().toUpperCase(Locale.ROOT));
-        if (material == null || !material.isItem()) {
-            logger.warning("Zone '" + zone + "': drop '" + parts[0] + "' isn't an item, ignoring it.");
-            return null;
-        }
-        int amount = 1;
-        if (parts.length > 1) {
-            try {
-                amount = Math.max(1, Integer.parseInt(parts[1].trim()));
-            } catch (NumberFormatException bad) {
-                logger.warning("Zone '" + zone + "': bad amount in '" + line + "', using 1.");
-            }
-        }
-        return new ItemStack(material, amount);
-    }
-
     public boolean contains(Block block) {
         return contains(block.getWorld().getName(), block.getX(), block.getY(), block.getZ());
     }
@@ -327,6 +339,17 @@ public final class Zone {
     // a whole-world zone overlaps islands, claims and minion fields, so it never revives their cancels
     public boolean revivesCancelledBreaks(boolean overrideProtection) {
         return overrideProtection && !wholeWorld;
+    }
+
+    /** What this block comes back as: itself, unless it is in a mix. {@code roll} is uniform in [0, 1). */
+    Material returning(Material harvested, double roll) {
+        OreMix mix = extras.mixes().get(harvested);
+        return mix == null ? harvested : mix.pick(roll);
+    }
+
+    /** The effect for a returning block, or null. */
+    ReturnEffect returnEffect() {
+        return extras.effect();
     }
 
     /** The rule for this block, or null when it isn't harvestable here. */

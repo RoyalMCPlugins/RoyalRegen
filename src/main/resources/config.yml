@@ -10,9 +10,7 @@
 # to anything that is also a building material (logs, stone).
 #
 # Economy: a zone is an infinite source. Throttle it with regen-seconds, priced
-# against what the item sells for per hour of harvesting. Don't throttle with
-# 'drops': overriding drops stops BlockDropItemEvent, so Fortune, telekinesis and
-# drop multipliers silently stop working.
+# against what the item sells for per hour of harvesting.
 
 # false: open protection for each zone's area (e.g. a WorldGuard region allowing
 #        block-break) and let RoyalRegen deny there. Anything another plugin
@@ -82,8 +80,10 @@ zones:
     #                   everything else: sugar cane, cactus and bamboo carry an
     #                   age too, but it isn't ripeness.
     #   regen-seconds   this block's own timer, instead of the zone's.
-    #   drops           replace the vanilla drops (read the economy note first;
-    #                   no perk can multiply replaced drops). [] gives nothing.
+    #   drops           your own drops instead of the vanilla ones, see the mine
+    #                   below. [] gives nothing.
+    #   require         a tool, permission or level players need, see the mine
+    #                   below. Also settable for the whole zone.
     #   require-leaves  logs: refuse one that isn't part of a living tree, so the
     #                   trees are harvestable and a wall of the same log isn't.
     #   fell            logs: breaking one brings the tree down (see felling:).
@@ -125,7 +125,42 @@ zones:
     # Optional: overrides the top-level explosions: setting for this zone only.
     # explosions: protect
 
-    # Vanilla drops, so Fortune still works.
+    # Optional: harvest any block of a mix and one of them, picked by weight, comes
+    # back. Each block has to be under blocks: too, and in one mix only.
+    # mixes:
+    #   rock:
+    #     minecraft:stone: 90
+    #     minecraft:coal_ore: 8
+    #     minecraft:iron_ore: 2
+
+    # Optional: shown and heard where a block comes back. Either can be left out.
+    # return-effect:
+    #   particle: happy_villager
+    #   count: 6
+    #   sound: block.amethyst_block.chime
+    #   volume: 0.6
+    #   pitch: 1.2
+
+    # Vanilla drops, unless a block has 'drops:'. Every drop is rolled on its own.
+    #   drops:
+    #     - vanilla                    # keep the normal drops too
+    #     - IRON_NUGGET:1-3            # short form, ITEM:amount
+    #     - item: ecoitems:ruby        # or minecraft:diamond
+    #       amount: 1-2
+    #       chance: 5                  # percent, default 100
+    #       fortune: true              # multiplied by Fortune
+    #       commands: ["say %player% found a ruby"]
+    #       xp: 2-5
+    #
+    # What players need. Any tool of the list will do; every entry has to hold.
+    # A condition needs PlaceholderAPI. Without a message, 'requirement' in
+    # messages.yml is used.
+    #   require:
+    #     - tool: [pickaxe, "ecoitems:drill"]
+    #       message: "&cYou need a pickaxe."
+    #     - permission: mine.iron
+    #     - condition: "%ecoskills_mining% >= 10"
+    #       message: "&cYou need Mining 10."
     blocks:
       minecraft:stone: {}
       minecraft:coal_ore: {}

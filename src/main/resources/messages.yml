@@ -17,6 +17,9 @@ not-harvestable: "&cYou can't break that here."
 # Shown when a log has 'require-leaves' and isn't part of a living tree.
 not-a-tree: "&7You can only fell living trees."
 
+# Shown when a 'require:' in config.yml isn't met and has no message of its own.
+requirement: "&cYou can't harvest that yet."
+
 # Shown when digging out a block that pays out to a brush instead.
 brush-only: "&7Use a brush on that."
 
