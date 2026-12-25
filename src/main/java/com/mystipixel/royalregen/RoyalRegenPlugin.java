@@ -66,6 +66,7 @@ public final class RoyalRegenPlugin extends JavaPlugin {
 
         RegenListener listener = new RegenListener(this);
         getServer().getPluginManager().registerEvents(listener, this);
+        listener.guardCushions();
         getServer().getPluginManager().registerEvents(new ZoneGuardListener(this, listener), this);
         getServer().getPluginManager().registerEvents(new BrokenConfigListener(this), this);
 

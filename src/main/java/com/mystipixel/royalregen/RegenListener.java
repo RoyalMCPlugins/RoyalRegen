@@ -43,6 +43,7 @@ import org.bukkit.entity.Player;
 import org.bukkit.entity.Projectile;
 import org.bukkit.event.Cancellable;
 import org.bukkit.event.Event;
+import org.bukkit.event.EventException;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
@@ -56,6 +57,7 @@ import org.bukkit.event.block.LeavesDecayEvent;
 import org.bukkit.event.entity.EntityChangeBlockEvent;
 import org.bukkit.event.entity.EntityDamageByEntityEvent;
 import org.bukkit.event.entity.EntityDamageEvent;
+import org.bukkit.event.entity.EntityEvent;
 import org.bukkit.event.entity.EntityInteractEvent;
 import org.bukkit.event.entity.EntityPlaceEvent;
 import org.bukkit.event.hanging.HangingBreakByEntityEvent;
@@ -77,6 +79,7 @@ import org.bukkit.inventory.ItemStack;
 import org.bukkit.persistence.PersistentDataType;
 import org.bukkit.scheduler.BukkitRunnable;
 
+import java.lang.reflect.Method;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -197,7 +200,8 @@ public final class RegenListener implements Listener {
     public void onEntityPlace(EntityPlaceEvent event) {
         EntityType type = event.getEntityType();
         boolean breaksBlocks = type == EntityType.END_CRYSTAL || type == EntityType.TNT_MINECART;
-        if (type != EntityType.ARMOR_STAND && !breaksBlocks) {
+        // cushions are newer than the API this is built against
+        if (type != EntityType.ARMOR_STAND && !type.name().equals("CUSHION") && !breaksBlocks) {
             return;
         }
         Player player = event.getPlayer();
@@ -1048,7 +1052,8 @@ public final class RegenListener implements Listener {
         Material type = block.getType();
         if (Tag.FLOWER_POTS.isTagged(type) || Tag.CANDLE_CAKES.isTagged(type) || Tag.CANDLES.isTagged(type)
                 || Tag.CAULDRONS.isTagged(type) || Tag.WOODEN_SHELVES.isTagged(type)
-                || type.name().endsWith("COPPER_GOLEM_STATUE")) {
+                || type.name().endsWith("COPPER_GOLEM_STATUE")
+                || type.name().equals("STRAW_BED")) {           // gone after one night
             return true;
         }
         if (Tag.BEDS.isTagged(type)) {
@@ -1146,11 +1151,41 @@ public final class RegenListener implements Listener {
     // painting being mined) are refused too: the wall comes back, the painting would not.
     @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
     public void onHangingBreak(HangingBreakEvent event) {
-        if (plugin.zoneAt(event.getEntity().getLocation()) == null) {
+        denyDecorationBreak(event.getEntity(),
+                event instanceof HangingBreakByEntityEvent byEntity ? byEntity.getRemover() : null, event);
+    }
+
+    /**
+     * Cushions, new in Minecraft 26.3, have a break event of their own. The plugin also runs on versions
+     * without it, so it is looked up by name.
+     */
+    void guardCushions() {
+        try {
+            Class<? extends Event> broken = Class.forName("io.papermc.paper.event.entity.EntityBreakEvent")
+                    .asSubclass(Event.class);
+            Class<?> byEntity = Class.forName("io.papermc.paper.event.entity.EntityBreakByEntityEvent");
+            Method remover = byEntity.getMethod("getRemover");
+            plugin.getServer().getPluginManager().registerEvent(broken, this, EventPriority.HIGHEST,
+                    (listener, event) -> {
+                        try {
+                            denyDecorationBreak(((EntityEvent) event).getEntity(), byEntity.isInstance(event)
+                                    ? (Entity) remover.invoke(event) : null, (Cancellable) event);
+                        } catch (ReflectiveOperationException e) {
+                            throw new EventException(e);
+                        }
+                    }, plugin, true);
+        } catch (ClassNotFoundException e) {
+            // before 26.3: no cushions
+        } catch (ReflectiveOperationException e) {
+            plugin.getLogger().warning("Cushions in zones can't be protected on this server version: " + e);
+        }
+    }
+
+    private void denyDecorationBreak(Entity decoration, Entity remover, Cancellable event) {
+        if (plugin.zoneAt(decoration.getLocation()) == null) {
             return;
         }
-        Player player = event instanceof HangingBreakByEntityEvent byEntity ? responsible(byEntity.getRemover())
-                : null;
+        Player player = responsible(remover);
         if (player != null && editing(player)) {
             return;
         }
