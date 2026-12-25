@@ -7,6 +7,8 @@ import org.bukkit.GameMode;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.data.type.Wall;
+import org.bukkit.block.data.MultipleFacing;
 import org.bukkit.block.BlockFace;
 import org.bukkit.block.data.Ageable;
 import org.bukkit.block.data.Bisected;
@@ -24,12 +26,14 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.logging.Level;
@@ -83,7 +87,12 @@ public final class RegenService {
     // fired after the pass that restored them: a listener may harvest or clear blocks itself
     private final List<RegenRestoreEvent> restored = new ArrayList<>();
 
+    // blocks restored in this pass, by the effect their zone plays for them
+    private final Map<ReturnEffect, List<Block>> back = new HashMap<>();
+
     private void announceRestored() {
+        back.forEach(ReturnEffect::play);
+        back.clear();
         if (restored.isEmpty()) {
             return;
         }
@@ -127,12 +136,13 @@ public final class RegenService {
         if (pending.containsKey(key)) {
             return;
         }
-        BlockData original = block.getBlockData();
+        BlockData shape = shapes.remove(key);
+        BlockData original = shape != null && shape.getMaterial() == block.getType() ? shape : block.getBlockData();
         if (original.getMaterial() == Material.REDSTONE_ORE
                 || original.getMaterial() == Material.DEEPSLATE_REDSTONE_ORE) {
             ((Lightable) original).setLit(false);   // the first hit lights it, and it would return glowing
         }
-        pending.put(key, Pending.of(key, original, System.currentTimeMillis() + regenMillis));
+        pending.put(key, Pending.of(key, returning(block, original), System.currentTimeMillis() + regenMillis));
         dirty = true;
 
         // next tick: the server sets the block to air after the break event, overwriting anything now
@@ -155,6 +165,59 @@ public final class RegenService {
                 }
             });
         }
+    }
+
+    // in a zone with mixes, another ore may take this one's place
+    private BlockData returning(Block block, BlockData original) {
+        Zone zone = plugin.zoneAt(block);
+        Material next = zone == null ? original.getMaterial()
+                : zone.returning(original.getMaterial(), ThreadLocalRandom.current().nextDouble());
+        return next == original.getMaterial() ? original : next.createBlockData();
+    }
+
+    // Harvestable fences, panes and walls next to a harvested block, as they were while it stood. Vanilla
+    // takes the side off them, and mined after that they would be recorded, and come back, as a loose post.
+    private final Map<Spot, BlockData> shapes = new HashMap<>();
+
+    void rememberShape(Block block) {
+        shapes.putIfAbsent(Spot.of(block), block.getBlockData());
+    }
+
+    private static final Map<BlockFace, int[]> SIDES = Map.of(BlockFace.NORTH, new int[]{0, -1},
+            BlockFace.SOUTH, new int[]{0, 1}, BlockFace.EAST, new int[]{1, 0}, BlockFace.WEST, new int[]{-1, 0});
+
+    // the block at this spot is back: whatever was joined to it and is still standing joins it again
+    private void rejoin(World world, Spot at) {
+        if (shapes.isEmpty()) {
+            return;
+        }
+        SIDES.forEach((face, d) -> {
+            Spot beside = new Spot(at.world(), at.x() + d[0], at.y(), at.z() + d[1]);
+            BlockData shape = shapes.get(beside);
+            if (shape == null || !world.isChunkLoaded(beside.x() >> 4, beside.z() >> 4)) {
+                return;
+            }
+            Block block = world.getBlockAt(beside.x(), beside.y(), beside.z());
+            boolean allBack = SIDES.values().stream()
+                    .map(s -> new Spot(at.world(), beside.x() + s[0], at.y(), beside.z() + s[1]))
+                    .noneMatch(s -> !s.equals(at) && pending.containsKey(s));
+            if (allBack) {
+                shapes.remove(beside);
+            }
+            if (block.getType() != shape.getMaterial()) {
+                return;
+            }
+            BlockData now = block.getBlockData();
+            BlockFace back = face.getOppositeFace();
+            if (allBack) {
+                now = shape.clone();
+            } else if (now instanceof MultipleFacing sides && shape instanceof MultipleFacing before) {
+                sides.setFace(back, before.hasFace(back));
+            } else if (now instanceof Wall wall && shape instanceof Wall before) {
+                wall.setHeight(back, before.getHeight(back));
+            }
+            block.setBlockData(now, false);
+        });
     }
 
     /**
@@ -218,6 +281,10 @@ public final class RegenService {
      * plant that would return floating without it.
      */
     public void forget(Block block) {
+        Spot edited = Spot.of(block);
+        shapes.remove(edited);
+        SIDES.values().forEach(d -> shapes.remove(new Spot(edited.world(), edited.x() + d[0], edited.y(),
+                edited.z() + d[1])));
         if (forget(pending, Spot.of(block), p -> p.original().getMaterial(),
                 p -> p.original() instanceof Bisected half ? half.getHalf() : null)) {
             dirty = true;
@@ -271,6 +338,7 @@ public final class RegenService {
     /** Forget every pending block in this zone without restoring it: the spots keep what is there now. */
     public int clearZone(Zone zone) {
         int before = pending.size();
+        shapes.keySet().removeIf(at -> zone.contains(at.world(), at.x(), at.y(), at.z()));
         pending.keySet().removeIf(at -> zone.contains(at.world(), at.x(), at.y(), at.z()));
         int n = before - pending.size();
         if (n > 0) {
@@ -292,7 +360,7 @@ public final class RegenService {
         if (original instanceof Brushable brushable) {
             brushable.setDusted(0);
         }
-        pending.put(key, Pending.of(key, original, System.currentTimeMillis() + regenMillis));
+        pending.put(key, Pending.of(key, returning(block, original), System.currentTimeMillis() + regenMillis));
         dirty = true;
 
         // next tick, once the brush has swapped in the plain form; that form always goes (sand would fall)
@@ -539,9 +607,13 @@ public final class RegenService {
         Block block = world.getBlockAt(at.x(), at.y(), at.z());
         block.setBlockData(original, false);
         joinColumn(block, original.getMaterial());
+        rejoin(world, at);
+        Zone zone = plugin.zoneAt(block);
+        if (zone != null && zone.returnEffect() != null) {
+            back.computeIfAbsent(zone.returnEffect(), effect -> new ArrayList<>()).add(block);
+        }
         // most servers have no listener, and a mine can bring back thousands at once
         if (plugin.isEnabled() && RegenRestoreEvent.getHandlerList().getRegisteredListeners().length > 0) {
-            Zone zone = plugin.zoneAt(block);
             restored.add(new RegenRestoreEvent(block, zone == null ? null : zone.id()));
         }
         return true;

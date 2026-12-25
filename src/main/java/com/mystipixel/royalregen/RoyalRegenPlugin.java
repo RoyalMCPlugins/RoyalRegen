@@ -6,6 +6,7 @@ import com.mystipixel.royalcommon.config.Yaml;
 import com.mystipixel.royalcommon.util.StartupLock;
 import com.mystipixel.royalregen.command.RoyalRegenCommand;
 import com.mystipixel.royalregen.message.MessageManager;
+import com.mystipixel.royalregen.hook.ExternalItems;
 import com.mystipixel.royalregen.hook.RegenPlaceholders;
 import com.mystipixel.royalregen.util.DataFiles;
 import org.bstats.bukkit.Metrics;
@@ -16,6 +17,7 @@ import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.configuration.file.YamlConfiguration;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.inventory.ItemStack;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.File;
@@ -23,7 +25,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
@@ -274,6 +278,7 @@ public final class RoyalRegenPlugin extends JavaPlugin {
             }
         }
         zones = List.copyOf(loaded);
+        checkExternalItems();
         index = ZoneIndex.of(zones);
         String warning = overrideIgnoredWarning(overrideProtection, zones);
         if (warning != null) {
@@ -320,6 +325,27 @@ public final class RoyalRegenPlugin extends JavaPlugin {
 
     public RegenService regen() {
         return regen;
+    }
+
+    // ids nothing knew the last time a harvest asked, so the console hears of each once
+    private final Set<String> unknownItems = new HashSet<>();
+
+    /** An item of another plugin for a {@code drops:} entry, or null (logged) when there is none. */
+    ItemStack externalItem(String id) {
+        ItemStack item = ExternalItems.create(id);
+        if (item == null && unknownItems.add(id)) {
+            getLogger().warning("Drop '" + id + "' isn't an item any installed plugin knows, so it drops nothing."
+                    + " EcoItems ids are written ecoitems:<id>.");
+        }
+        return item;
+    }
+
+    // other plugins finish registering their items a moment after the server has started
+    private void checkExternalItems() {
+        unknownItems.clear();
+        getServer().getScheduler().runTaskLater(this, () -> zones.stream().flatMap(zone -> zone.blocks().stream()
+                .flatMap(block -> zone.rule(block).drops().stream())).map(ZoneDrop::external)
+                .filter(Objects::nonNull).distinct().forEach(this::externalItem), 100L);
     }
 
     public DiscoveryService discovery() {

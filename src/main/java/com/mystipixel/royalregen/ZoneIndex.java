@@ -89,7 +89,7 @@ final class ZoneIndex {
         return width * depth;
     }
 
-    private static long chunkKey(int cx, int cz) {
+    static long chunkKey(int cx, int cz) {
         return ((long) cx << 32) | (cz & 0xFFFFFFFFL);
     }
 

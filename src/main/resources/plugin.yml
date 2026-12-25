@@ -8,6 +8,8 @@ description: Regenerating blocks in defined zones, so farms and mines can be har
 softdepend:
   - WorldGuard
   - PlaceholderAPI
+  - eco
+  - EcoItems
 commands:
   royalregen:
     description: RoyalRegen admin tools.

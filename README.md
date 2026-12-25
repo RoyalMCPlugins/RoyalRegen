@@ -35,11 +35,10 @@ There are two ways to run it alongside a protection plugin, chosen by `override-
 When a listed block is broken:
 
 1. The break goes through as a normal break, so jobs, skills, collections and quests all see it
-2. Vanilla drops are given, so Fortune and every drop perk on the server work — unless the block has a
-   `drops:` override
+2. Vanilla drops are given, or your own `drops:` list. Both reach telekinesis and drop multipliers
 3. Crops reset to a bare stem; other blocks become air. A cane, cactus or bamboo cut low has the whole
    stack above it recorded too
-4. The original block is restored after `regen-seconds`
+4. The original block is restored after `regen-seconds`, or another one from its [mix](#mines-that-change)
 
 ---
 
@@ -76,7 +75,8 @@ Block names work with or without the `minecraft:` namespace. Per-block options:
 |---|---|
 | `require-mature` | Refuse a crop that hasn't finished growing. On by default for crops, off for everything else — sugar cane, cactus and bamboo have an age, but it isn't ripeness. |
 | `regen-seconds` | This block's own timer instead of the zone's. Decimals are fine. |
-| `drops` | Replace the vanilla drops, e.g. `[WHEAT:1, WHEAT_SEEDS:1]`. `[]` gives nothing. Leave it out almost always — see the note on economy. |
+| `drops` | Your own drops, with chances, amounts, EcoItems, commands and XP. See [Drops](#drops). |
+| `require` | A tool, permission or level players need. See [Requirements](#requirements). |
 | `require-leaves` | Logs: refuse one that isn't part of a living tree, so trees are harvestable and a wall of the same log isn't. |
 | `fell` | Logs: breaking one brings the connected tree down, a few logs per tick, within the zone. Needs `royalregen.fell` (configurable under `felling:`). |
 | `placeholder` | What stands in the block's place until it comes back, e.g. `bedrock` in a mine. Can also be set once per zone; `none` turns it off for one block. Crops ignore it and regrow from a seedling. The placeholder can't be broken. |
@@ -91,6 +91,9 @@ Zone-level options besides the block list:
 | Option | Meaning |
 |---|---|
 | `explosions` | `protect` (default) or `harvest`; overrides the top-level `explosions:` for this zone. See below. |
+| `require` | As the block option, for every block in the zone. |
+| `mixes` | Blocks that come back as a random pick from a list. See [Mines that change](#mines-that-change). |
+| `return-effect` | A particle and a sound when a block returns: `{particle: happy_villager, count: 6, sound: block.amethyst_block.chime, volume: 0.6, pitch: 1.2}`. Leave out either one. Only particles that need no extra settings work. When many blocks return at once, the sound plays once per chunk. |
 | `deny-message` | This zone's own text for breaking an unlisted block, instead of `not-harvestable` in `messages.yml`. `%zone%` is the display name; `""` says nothing. |
 
 Give zones a generous vertical range if the terrain is uneven; fields terraced down a hillside will
@@ -98,6 +101,84 @@ otherwise lose their lower rows.
 
 Nothing here is farming-specific. Swap the block list for ores and a longer `regen-seconds` and the same
 zone is a public mine.
+
+## Drops
+
+Without `drops:`, a block gives its vanilla drops. With it, only what you list:
+
+```yaml
+blocks:
+  minecraft:wheat:
+    drops: [WHEAT:1, WHEAT_SEEDS:1-3]       # short form: ITEM:amount
+  minecraft:diamond_ore:
+    drops:
+      - vanilla                             # keep the normal drops too
+      - item: minecraft:emerald
+        amount: 1-3
+        chance: 25                          # percent, default 100
+        fortune: true                       # multiplied by Fortune, as ores are
+      - item: ecoitems:ruby
+        chance: 2
+        commands: ["say %player% found a ruby"]
+      - xp: 2-5
+```
+
+- Each entry is rolled on its own, so one harvest can pay several or none. `[]` gives nothing.
+- An entry needs an `item`, `xp` or `commands`. Commands run as the console with `%player% %uuid% %x% %y%
+  %z% %above_y% %world% %tool%`.
+- `ecoitems:<id>` needs EcoItems. The console names any id it can't find.
+- The items go through the same event as normal block drops, so telekinesis, drop multipliers and sacks
+  work on them. Fortune only touches entries with `fortune: true`.
+- `chance`, `xp` and `commands` also work for berries picked by hand.
+
+## Requirements
+
+`require:` on a block, or on a zone for all of its blocks, refuses players who lack something:
+
+```yaml
+zones:
+  deep-mine:
+    require:
+      permission: mine.deep
+      message: "&cYou need access to the deep mine."
+    blocks:
+      minecraft:diamond_ore:
+        require:
+          - tool: [iron_pickaxe, diamond_pickaxe, "ecoitems:drill"]
+            message: "&cYou need an iron pickaxe or better."
+          - condition: "%ecoskills_mining% >= 10"
+            message: "&cYou need Mining 10."
+```
+
+- One entry, or a list where each has its own `message`. All of them have to hold, the zone's first.
+- `tool` takes items, EcoItems ids, item tags (`"#minecraft:pickaxes"`) or a type: `pickaxe`, `axe`,
+  `shovel`, `hoe`, `sword`. Any one of the list will do.
+- `condition` compares a [PlaceholderAPI](https://modrinth.com/plugin/placeholderapi) placeholder with
+  `>= <= > < = !=`.
+- Without a `message` the player sees `requirement` from `messages.yml`; `""` says nothing.
+- It also covers picking berries and brushing. An entry with a mistake in it refuses everyone and is
+  named in the console.
+
+## Mines that change
+
+Blocks in a mix take each other's place. Harvest any of them and one is picked by weight to come back:
+
+```yaml
+zones:
+  mine:
+    mixes:
+      rock:
+        minecraft:stone: 90
+        minecraft:coal_ore: 8
+        minecraft:diamond_ore: 2
+    blocks:
+      minecraft:stone: {}
+      minecraft:coal_ore: {}
+      minecraft:diamond_ore: {}
+```
+
+Weights don't have to add up to 100. Every block in a mix must also be under `blocks:`, and can be in one mix
+per zone. The timer is that of the block that was harvested.
 
 ## Archaeology
 
@@ -284,9 +365,8 @@ it — the floor is the floor.
 
 The throttle is `regen-seconds` (how fast it returns). Set it against what the item actually sells for.
 
-Don't throttle with `drops`. Overriding drops stops `BlockDropItemEvent` firing, which is what every drop
-perk reads — Fortune, reforge and talisman multipliers, telekinesis. They go silently inert in the zone,
-with nothing in any log to say why. A large zone is not itself the problem either: a field regenerating
+A `drops:` list ignores Fortune unless an entry says `fortune: true`; other plugins' drop multipliers do
+apply to it. A large zone is not itself the problem either: a field regenerating
 faster than anyone can harvest is capped by clicking speed, not size.
 
 ---
