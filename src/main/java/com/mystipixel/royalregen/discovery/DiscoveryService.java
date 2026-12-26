@@ -1,7 +1,6 @@
 package com.mystipixel.royalregen.discovery;
 
 import com.mystipixel.royalcommon.profile.ProfileScope;
-import com.mystipixel.royalcommon.storage.Database;
 import com.mystipixel.royalcommon.storage.MainQueue;
 import com.mystipixel.royalregen.RoyalRegenPlugin;
 import com.mystipixel.royalregen.Zone;
@@ -30,8 +29,6 @@ import java.util.logging.Level;
  */
 public final class DiscoveryService implements Discoveries.Listener {
 
-    // how long an arrival waits for the player's discoveries before it is announced as an ordinary visit
-    private static final long HOLD_MILLIS = 5000;
     private static final long REOPEN_TICKS = 60 * 20L;
 
     private record Arrival(Zone zone, long at) {
@@ -44,63 +41,90 @@ public final class DiscoveryService implements Discoveries.Listener {
     // null until the database is open; read by placeholders on any thread
     private volatile DiscoveryStorage storage;
     private boolean started;
+    // both guarded by this: opened on another thread, and not in use yet
+    private DiscoveryStorage.Opened opened;
     private boolean stopped;
 
     public DiscoveryService(RoyalRegenPlugin plugin) {
         this.plugin = plugin;
     }
 
-    /** Opens the storage config.yml names. Only the first call counts: changing it takes a restart. */
-    public void start() {
+    /**
+     * Opens the storage config.yml names, on another thread when the server runs already. Only the first call counts:
+     * changing it takes a restart.
+     */
+    public void start(boolean serverRuns) {
         if (started) {
             return;
         }
         started = true;
-        plugin.getServer().getScheduler().runTaskTimer(plugin, this::announceHeld, 20L, 20L);
+        plugin.getServer().getScheduler().runTaskTimer(plugin, this::tick, 20L, 20L);
         ConfigurationSection config = plugin.getConfig().getConfigurationSection("storage");
         try {
-            boolean mysql = DiscoveryStorage.mysql(config);
-            use(DiscoveryStorage.open(config, plugin.getDataFolder(), plugin.getLogger()), mysql);
+            DiscoveryStorage.mysql(config);
         } catch (IllegalArgumentException typo) {
             plugin.getLogger().severe(typo.getMessage() + ". Zones work, but nobody discovers one. Fix it and restart.");
-        } catch (SQLException | IOException | RuntimeException e) {
-            plugin.getLogger().log(Level.SEVERE, "Discovered zones could not be opened. Zones work, but nobody discovers"
-                    + " one until this is fixed; it is tried again every minute.", e);
-            openLater(config);
+            return;
+        }
+        if (serverRuns) {
+            openLater(config, 0);
+            return;
+        }
+        try {
+            use(DiscoveryStorage.open(config, plugin.getDataFolder(), plugin.getLogger()));
+        } catch (Exception | LinkageError e) {
+            failed(e);
+            openLater(config, REOPEN_TICKS);
         }
     }
 
-    // connecting can take seconds, so not on the main thread once the server runs
-    private void openLater(ConfigurationSection config) {
+    private void failed(Throwable e) {
+        plugin.getLogger().log(Level.SEVERE, "Discovered zones could not be opened. Zones work, but nobody discovers"
+                + " one until this is fixed; it is tried again every minute.", e);
+    }
+
+    private void openLater(ConfigurationSection config, long ticks) {
         plugin.getServer().getScheduler().runTaskLaterAsynchronously(plugin, () -> {
-            Database database;
+            DiscoveryStorage.Opened result;
             try {
-                database = DiscoveryStorage.open(config, plugin.getDataFolder(), plugin.getLogger());
-            } catch (SQLException | RuntimeException stillClosed) {
-                if (plugin.isEnabled()) {
-                    openLater(config);
+                result = DiscoveryStorage.open(config, plugin.getDataFolder(), plugin.getLogger());
+            } catch (Exception | LinkageError e) {
+                synchronized (this) {
+                    if (!stopped) {
+                        if (ticks == 0) {
+                            failed(e);          // later tries fail quietly
+                        }
+                        openLater(config, REOPEN_TICKS);
+                    }
                 }
                 return;
             }
             synchronized (this) {
                 if (stopped) {
-                    database.close();
+                    result.database().close();
                     return;
                 }
+                opened = result;
                 plugin.getServer().getScheduler().runTask(plugin, () -> {
                     try {
-                        use(database, DiscoveryStorage.mysql(config));
-                    } catch (SQLException | IOException | RuntimeException e) {
-                        plugin.getLogger().log(Level.SEVERE, "Discovered zones could not be opened", e);
-                        openLater(config);
+                        use(takeOpened());
+                    } catch (Exception | LinkageError e) {
+                        failed(e);
+                        openLater(config, REOPEN_TICKS);
                     }
                 });
             }
-        }, REOPEN_TICKS);
+        }, ticks);
     }
 
-    private void use(Database database, boolean mysql) throws SQLException, IOException {
-        storage = new DiscoveryStorage(database, mysql, plugin.getDataFolder(), ProfileScope.builder(plugin),
+    private synchronized DiscoveryStorage.Opened takeOpened() {
+        DiscoveryStorage.Opened result = opened;
+        opened = null;
+        return result;
+    }
+
+    private void use(DiscoveryStorage.Opened ready) throws SQLException, IOException {
+        storage = new DiscoveryStorage(ready, plugin.getDataFolder(), ProfileScope.builder(plugin),
                 MainQueue.bukkit(plugin), this, System::currentTimeMillis, plugin.getLogger());
         plugin.getServer().getOnlinePlayers().forEach(player -> storage.discoveries().status(player.getUniqueId()));
     }
@@ -144,7 +168,12 @@ public final class DiscoveryService implements Discoveries.Listener {
                 if (discoveries.found(id).contains(zone.id())) {
                     show(player, zone, false);
                 } else {
-                    discoveries.find(id, zone.id(), first -> show(player, zone, first));
+                    discoveries.find(id, zone.id(), first -> {
+                        Player still = plugin.getServer().getPlayer(id);
+                        if (still != null) {
+                            show(still, zone, first);
+                        }
+                    });
                 }
             }
         }
@@ -162,11 +191,14 @@ public final class DiscoveryService implements Discoveries.Listener {
     }
 
     // other plugins wait for the event, so an arrival isn't held for ever
-    private void announceHeld() {
+    private void tick() {
+        if (storage != null) {
+            storage.discoveries().tick();
+        }
         long now = System.currentTimeMillis();
         for (Map.Entry<UUID, Arrival> entry : Map.copyOf(held).entrySet()) {
             Player player = plugin.getServer().getPlayer(entry.getKey());
-            if (now - entry.getValue().at() >= HOLD_MILLIS && held.remove(entry.getKey()) != null && player != null) {
+            if (now - entry.getValue().at() >= Discoveries.PATIENCE_MILLIS && held.remove(entry.getKey()) != null && player != null) {
                 show(player, entry.getValue().zone(), false);
             }
         }
@@ -174,7 +206,11 @@ public final class DiscoveryService implements Discoveries.Listener {
 
     @Override
     public void changedProfile(UUID player) {
-        currentZone.remove(player);     // the zone they are in may be new to this profile
+        // the zone they are in may be new to this profile, unless it is one nobody discovers
+        String zone = currentZone.get(player);
+        if (plugin.zones().stream().anyMatch(one -> one.announce() && one.id().equals(zone))) {
+            currentZone.remove(player);
+        }
         held.remove(player);
     }
 
@@ -224,6 +260,9 @@ public final class DiscoveryService implements Discoveries.Listener {
     public void close() {
         synchronized (this) {
             stopped = true;
+            if (opened != null) {
+                opened.database().close();
+            }
         }
         if (storage != null) {
             storage.close();

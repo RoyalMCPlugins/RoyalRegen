@@ -46,7 +46,7 @@ class MySqlDiscoveriesTest extends DiscoveriesTest {
         config.set("mysql.database", NAME);
         config.set("mysql.username", "root");
         config.set("mysql.password", "");
-        config.set("mysql.properties", "useSSL=false&allowPublicKeyRetrieval=true");
+        config.set("mysql.properties", "useSSL=false&allowPublicKeyRetrieval=true&rewriteBatchedStatements=true");
         return config;
     }
 
@@ -80,8 +80,19 @@ class MySqlDiscoveriesTest extends DiscoveriesTest {
     }
 
     @Test
+    void aDamagedLocalFileIsPutAside() throws Exception {
+        Files.writeString(folder.resolve("discovered.db"), "no database, just text that is long enough. ".repeat(50));
+        Server shared = new Server(new PretendSkyblock(Skyblock.State.ABSENT), config());
+        shared.join(ann, null);
+        assertFalse(Files.exists(folder.resolve("discovered.db")));
+        try (var files = Files.list(folder)) {
+            assertTrue(files.anyMatch(file -> file.getFileName().toString().startsWith("discovered.db.corrupt-")));
+        }
+    }
+
+    @Test
     void onlyOneServerHasTheFirstVisit() throws Exception {
-        Path other = Files.createDirectory(folder.resolve("two"));
+        Path other = Files.createDirectories(server.resolve("two/RoyalRegen"));
         Server one = new Server(new PretendSkyblock(Skyblock.State.ABSENT), config());
         Server two = new Server(new PretendSkyblock(Skyblock.State.ABSENT), config(), other);
         one.join(ann, null);

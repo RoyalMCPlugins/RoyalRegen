@@ -6,13 +6,18 @@ import com.mystipixel.royalcommon.profile.ProfileListener;
 import com.mystipixel.royalcommon.profile.ProfileScope;
 import com.mystipixel.royalcommon.storage.DbExecutor;
 
+import java.sql.SQLException;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
+import java.util.function.Predicate;
 
 /**
  * The zones online players have discovered: per profile where RoyalSkyblock runs, per player everywhere else.
@@ -35,12 +40,36 @@ final class Discoveries implements ProfileListener {
         void ready(UUID player);
     }
 
+    /** How long an arrival waits for the database before it counts as an ordinary visit. */
+    static final long PATIENCE_MILLIS = 5000;
     private static final long RETRY_MILLIS = 10_000;
 
     private static final class Loaded {
         final Set<String> zones = ConcurrentHashMap.newKeySet();
         volatile boolean ready;
         long failedAt = -1;
+    }
+
+    // decided once: by the database thread when the row is in, or by the main thread when nobody waits for it any more
+    private enum Step { WAITING, STORED, GIVEN_UP }
+
+    private static final class Find {
+        final ProfileKey key;
+        final String zone;
+        final long at;
+        final Consumer<Boolean> first;
+        final AtomicReference<Step> step = new AtomicReference<>(Step.WAITING);
+
+        Find(ProfileKey key, String zone, long at, Consumer<Boolean> first) {
+            this.key = key;
+            this.zone = zone;
+            this.at = at;
+            this.first = first;
+        }
+
+        boolean giveUp() {
+            return step.compareAndSet(Step.WAITING, Step.GIVEN_UP);
+        }
     }
 
     private final DiscoveryTable table;
@@ -50,6 +79,7 @@ final class Discoveries implements ProfileListener {
     private ProfileScope scope;
     private final Map<ProfileKey, Loaded> memory = new ConcurrentHashMap<>();
     private final Map<UUID, ProfileKey> last = new HashMap<>();
+    private final Set<Find> finds = new LinkedHashSet<>();
 
     Discoveries(DiscoveryTable table, DbExecutor db, Listener listener, LongSupplier clock) {
         this.table = table;
@@ -86,8 +116,8 @@ final class Discoveries implements ProfileListener {
 
     /**
      * Remembers a zone that {@link #found} doesn't have, while {@link Status#READY}. {@code first} hears whether this
-     * was the first time, also counting other servers on the database. When the player has left or changed profile before
-     * that is known, it is taken back and {@code first} hears nothing, so whoever rewards a discovery can do it later.
+     * was the first time, also counting other servers on the database. A discovery that isn't stored in time, or before
+     * the player leaves or changes profile, is taken back, so that whoever rewards it can do so later.
      */
     void find(UUID player, String zone, Consumer<Boolean> first) {
         ProfileKey key = scope.now(player).key();
@@ -96,20 +126,70 @@ final class Discoveries implements ProfileListener {
             first.accept(false);
             return;
         }
-        db.submit("discovery of " + key, () -> table.add(key, zone, System.currentTimeMillis()))
-                .whenCompleteAsync((added, failure) -> {
-                    if (memory.get(key) == loaded && scope.isCurrent(key)) {
-                        if (failure != null) {
-                            loaded.zones.remove(zone);
-                        }
-                        first.accept(failure == null && added);
-                    } else if (failure == null && added) {
-                        db.submit("undo discovery of " + key, () -> {
-                            table.remove(key, zone);
-                            return null;
-                        });
-                    }
-                }, db.mainThread());
+        Find find = new Find(key, zone, clock.getAsLong(), first);
+        finds.add(find);
+        db.submit("discovery of " + key, () -> store(find))
+                .whenCompleteAsync((added, failure) -> stored(find, failure == null && added, failure), db.mainThread());
+    }
+
+    // database thread, so what is taken back here is gone before anything asked for later is read or moved
+    private boolean store(Find find) throws SQLException {
+        if (find.step.get() == Step.GIVEN_UP) {
+            return false;
+        }
+        boolean added = table.add(find.key, find.zone, find.at);
+        if (!find.step.compareAndSet(Step.WAITING, Step.STORED) && added) {
+            table.remove(find.key, find.zone, find.at);
+        }
+        return added;
+    }
+
+    private void stored(Find find, boolean added, Throwable failure) {
+        if (!finds.remove(find)) {
+            return;
+        }
+        Loaded now = memory.get(find.key);
+        if (now != null && scope.isCurrent(find.key)) {
+            if (failure == null) {
+                now.zones.add(find.zone);
+            } else {
+                now.zones.remove(find.zone);
+            }
+            find.first.accept(added);
+            return;
+        }
+        if (now != null) {
+            now.zones.remove(find.zone);
+        }
+        if (added) {
+            ProfileKey at = scope.whereNow(find.key);
+            db.submit("undo discovery of " + at, () -> {
+                table.remove(at, find.zone, find.at);
+                return null;
+            });
+        }
+    }
+
+    // one that is stored already stays: its answer is on the way
+    private void giveUp(Predicate<Find> which, boolean tell) {
+        for (Find find : List.copyOf(finds)) {
+            if (which.test(find) && find.giveUp()) {
+                finds.remove(find);
+                Loaded loaded = memory.get(find.key);
+                if (loaded != null) {
+                    loaded.zones.remove(find.zone);
+                }
+                if (tell) {
+                    find.first.accept(false);
+                }
+            }
+        }
+    }
+
+    /** Called every second: an arrival doesn't wait for ever on a database that hangs. */
+    void tick() {
+        long now = clock.getAsLong();
+        giveUp(find -> now - find.at >= PATIENCE_MILLIS, true);
     }
 
     private void read(ProfileKey key) {
@@ -134,6 +214,7 @@ final class Discoveries implements ProfileListener {
 
     /** The player left the server. */
     void quit(UUID player) {
+        giveUp(find -> find.key.player().equals(player), false);
         drop(player);
         last.remove(player);
     }
@@ -144,11 +225,13 @@ final class Discoveries implements ProfileListener {
 
     /** Before the plugin stops: a discovery that isn't stored yet counts as not made. */
     void close() {
+        giveUp(find -> true, false);
         memory.clear();
     }
 
     @Override
     public void loaded(ProfileKey key, boolean join) {
+        giveUp(find -> find.key.player().equals(key.player()) && !find.key.equals(key), false);
         drop(key.player());
         if (!key.equals(last.get(key.player()))) {
             listener.changedProfile(key.player());
@@ -158,6 +241,8 @@ final class Discoveries implements ProfileListener {
 
     @Override
     public void forget(ProfileKey key) {
+        // before the rows are moved, so that what is taken back doesn't move along
+        giveUp(find -> find.key.equals(key), true);
         memory.remove(key);
     }
 }

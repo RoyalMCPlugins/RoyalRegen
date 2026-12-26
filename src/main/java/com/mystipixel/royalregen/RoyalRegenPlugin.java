@@ -88,7 +88,7 @@ public final class RoyalRegenPlugin extends JavaPlugin {
         getServer().getScheduler().runTaskTimer(this, regen::savePendingIfDirty, 100L, 100L);
         // not on a config that can't be read: it may have named another storage
         if (!lock.isLocked()) {
-            discovery.start();
+            discovery.start(false);
         }
 
         setupMetrics();
@@ -153,11 +153,7 @@ public final class RoyalRegenPlugin extends JavaPlugin {
             return String.join(", ", broken);
         }
         messages.reload();
-        if (reloadZones() != null) {
-            return "config.yml";
-        }
-        discovery.start();              // does nothing unless the config was unreadable until now
-        return null;
+        return reloadZones() == null ? null : "config.yml";
     }
 
     /**
@@ -175,6 +171,7 @@ public final class RoyalRegenPlugin extends JavaPlugin {
             return reload.problem();
         }
         useConfig();
+        discovery.start(true);          // does nothing unless the config was unreadable until now
         return null;
     }
 

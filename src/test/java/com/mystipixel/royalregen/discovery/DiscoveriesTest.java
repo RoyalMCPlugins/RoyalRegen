@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Handler;
 import java.util.logging.Level;
@@ -38,6 +39,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class DiscoveriesTest {
 
     @TempDir
+    Path server;
+    // RoyalSkyblock's traces are kept beside the plugins' folders
     Path folder;
 
     final UUID ann = UUID.randomUUID();
@@ -48,7 +51,8 @@ class DiscoveriesTest {
     private long clock;
 
     @BeforeEach
-    void captureLogs() {
+    void prepare() throws IOException {
+        folder = Files.createDirectory(server.resolve("RoyalRegen"));
         logger.setUseParentHandlers(false);
         logger.addHandler(new Handler() {
             @Override
@@ -94,9 +98,9 @@ class DiscoveriesTest {
 
         Server(PretendSkyblock skyblock, YamlConfiguration config, Path dir) throws Exception {
             this.skyblock = skyblock;
-            database = DiscoveryStorage.open(config, dir.toFile(), logger);
-            storage = new DiscoveryStorage(database,
-                    DiscoveryStorage.mysql(config), dir.toFile(), ProfileScope.builder(dir.toFile(), logger).skyblock(skyblock),
+            DiscoveryStorage.Opened opened = DiscoveryStorage.open(config, dir.toFile(), logger);
+            database = opened.database();
+            storage = new DiscoveryStorage(opened, dir.toFile(), ProfileScope.builder(dir.toFile(), logger).skyblock(skyblock),
                     main, new Discoveries.Listener() {
                         @Override
                         public void changedProfile(UUID player) {
@@ -272,6 +276,71 @@ class DiscoveriesTest {
         server.settle();
         assertEquals(Status.READY, server.discoveries.status(bob));
         assertEquals(List.of(true), server.find(ann, "farm"));
+    }
+
+    @Test
+    void aDatabaseThatHangsDoesNotHoldAnArrivalForEver() throws Exception {
+        Server server = new Server(absent(), config());
+        server.join(ann, null);
+        CountDownLatch hangs = new CountDownLatch(1);
+        server.storage.db().submit("hang", () -> hangs.await(20, TimeUnit.SECONDS));
+        List<Boolean> first = new ArrayList<>();
+        server.discoveries.find(ann, "farm", first::add);
+        clock += 4_999;
+        server.discoveries.tick();
+        assertEquals(List.of(), first);
+        clock += 1;
+        server.discoveries.tick();
+        assertEquals(List.of(false), first);
+        server.discoveries.find(ann, "farm", first::add);       // walks in again
+        hangs.countDown();
+        server.settle();
+        assertEquals(List.of(false, true), first);
+        assertEquals(1, server.rows());
+    }
+
+    @Test
+    void rejoiningWhileADiscoveryIsStoredKeepsMemoryAndDatabaseTheSame() throws Exception {
+        Server server = new Server(absent(), config());
+        server.join(ann, null);
+        CountDownLatch hangs = new CountDownLatch(1);
+        server.storage.db().submit("hang", () -> hangs.await(20, TimeUnit.SECONDS));
+        List<Boolean> first = new ArrayList<>();
+        server.discoveries.find(ann, "farm", first::add);
+        server.quit(ann);
+        server.skyblock.joinWithoutProfile(ann);
+        server.discoveries.status(ann);
+        hangs.countDown();
+        server.settle();
+        assertEquals(List.of(), first);
+        assertEquals(Set.of(), server.discoveries.found(ann));
+        assertEquals(0, server.rows());
+        // stored, but the player rejoins before the main thread hears of it
+        server.discoveries.find(ann, "farm", first::add);
+        server.storage.db().submit("stored", () -> null).get(20, TimeUnit.SECONDS);
+        server.quit(ann);
+        server.skyblock.joinWithoutProfile(ann);
+        server.discoveries.status(ann);
+        server.settle();
+        assertEquals(List.of(true), first);
+        assertEquals(Set.of("farm"), server.discoveries.found(ann));
+        assertEquals(1, server.rows());
+    }
+
+    @Test
+    void aKickBeforeTheAnswerTakesTheDiscoveryBackWhereItWentTo() throws Exception {
+        Server server = new Server(new PretendSkyblock(), config());
+        UUID coop = server.skyblock.create(ann, "normal");
+        server.skyblock.addMember(coop, bob);
+        UUID own = server.skyblock.create(bob, "normal");
+        server.join(bob, coop);
+        List<Boolean> first = new ArrayList<>();
+        server.discoveries.find(bob, "farm", first::add);
+        server.storage.db().submit("stored", () -> null).get(20, TimeUnit.SECONDS);
+        server.skyblock.kick(coop, bob, own);
+        server.settle();
+        assertEquals(List.of(), first);
+        assertEquals(0, server.rows());
     }
 
     private static void sql(Server server, String sql) throws Exception {

@@ -249,7 +249,8 @@ With RoyalSkyblock installed, every profile discovers zones for itself. There is
 discoveries belong to the player.
 
 - What a player discovered before you added RoyalSkyblock is copied to their oldest profile of their own. If that couldn't
-  happen by itself, `/royalregen old-data` lists the players and `/royalregen old-data <player>` does it.
+  happen by itself, `/royalregen old-data` lists the players and `/royalregen old-data <player>` does it. With MySQL, the
+  first start with RoyalSkyblock waits five minutes before it copies anything; until then those players discover nothing.
 - A new profile sees every first visit again. If something of yours rewards a first visit, it does so once per profile.
 - If RoyalSkyblock is missing at a start, nobody discovers zones until it is back. If you removed it for good, run
   `/royalregen skyblock-removed confirm` and restart: discoveries belong to the player again. `/royalregen hand-back <player>`

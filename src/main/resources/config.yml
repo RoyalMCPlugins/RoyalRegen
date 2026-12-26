@@ -63,7 +63,7 @@ storage:
     password: ""
     # allowPublicKeyRetrieval lets MySQL 8 log in without SSL. With MySQL on another
     # machine, use SSL if you can. The timeouts are in milliseconds.
-    properties: "useSSL=false&allowPublicKeyRetrieval=true&connectTimeout=10000&socketTimeout=30000"
+    properties: "useSSL=false&allowPublicKeyRetrieval=true&connectTimeout=10000&socketTimeout=30000&rewriteBatchedStatements=true"
     pool-size: 2
 
 zones:

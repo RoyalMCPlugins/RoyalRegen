@@ -29,6 +29,7 @@ final class DiscoveryTable implements ProfileRows {
 
     private static final String TABLE = "rr_discovered";
     private static final String WHOSE = " WHERE profile_key = ? AND player_uuid = ?";
+    private static final String BY_PLAYER = " (player_uuid, zone_id, profile_key)";
     private static final int BATCH = 500;
 
     record Found(String profile, String player, String zone, long at) {
@@ -46,7 +47,11 @@ final class DiscoveryTable implements ProfileRows {
         try (Connection connection = tx.dataSource().getConnection(); Statement statement = connection.createStatement()) {
             statement.executeUpdate("CREATE TABLE IF NOT EXISTS " + TABLE + " (profile_key VARCHAR(64) NOT NULL,"
                     + " player_uuid VARCHAR(36) NOT NULL, zone_id VARCHAR(128) NOT NULL, found_at BIGINT NOT NULL,"
-                    + " PRIMARY KEY (profile_key, player_uuid, zone_id))" + exact);
+                    + " PRIMARY KEY (profile_key, player_uuid, zone_id)"
+                    + (tx.dialect() == Dialect.MYSQL ? ", KEY " + BY_PLAYER + ")" : ")") + exact);
+            if (tx.dialect() != Dialect.MYSQL) {
+                statement.executeUpdate("CREATE INDEX IF NOT EXISTS " + TABLE + "_by_player ON " + TABLE + BY_PLAYER);
+            }
         }
     }
 
@@ -64,51 +69,57 @@ final class DiscoveryTable implements ProfileRows {
 
     /** Whether it wasn't there yet, on any server. */
     boolean add(ProfileKey key, String zone, long at) throws SQLException {
-        return addAll(List.of(new Found(key.scope(), key.player().toString(), zone, at))) > 0;
+        return tx.inTransaction(work -> {
+            try (PreparedStatement insert = insert(work)) {
+                fill(insert, new Found(key.scope(), key.player().toString(), zone, at));
+                return insert.executeUpdate();
+            }
+        }) > 0;
     }
 
-    void remove(ProfileKey key, String zone) throws SQLException {
+    /** Takes back what {@link #add} added at that time, and nothing that was there before. */
+    void remove(ProfileKey key, String zone, long at) throws SQLException {
         tx.inTransaction(work -> {
             try (PreparedStatement delete = whose(work.connection(), "DELETE FROM " + TABLE + WHOSE
-                    + " AND zone_id = ?", key)) {
+                    + " AND zone_id = ? AND found_at = ?", key)) {
                 delete.setString(3, zone);
+                delete.setLong(4, at);
                 return delete.executeUpdate();
             }
         });
     }
 
-    /** Adds what isn't there yet, all or nothing. Returns how many rows that were. */
-    int addAll(Collection<Found> found) throws SQLException {
-        return tx.inTransaction(work -> {
-            int added = 0;
-            try (PreparedStatement insert = work.connection().prepareStatement(work.dialect().insertIgnore() + " INTO "
-                    + TABLE + " (profile_key, player_uuid, zone_id, found_at) VALUES (?, ?, ?, ?)")) {
+    /** Adds what isn't there yet, all or nothing. */
+    void addAll(Collection<Found> found) throws SQLException {
+        tx.inTransaction(work -> {
+            try (PreparedStatement insert = insert(work)) {
                 int waiting = 0;
                 for (Found one : found) {
-                    insert.setString(1, one.profile());
-                    insert.setString(2, one.player());
-                    insert.setString(3, one.zone());
-                    insert.setLong(4, one.at());
+                    fill(insert, one);
                     insert.addBatch();
                     if (++waiting == BATCH) {
-                        added += count(insert.executeBatch());
+                        insert.executeBatch();
                         waiting = 0;
                     }
                 }
                 if (waiting > 0) {
-                    added += count(insert.executeBatch());
+                    insert.executeBatch();
                 }
             }
-            return added;
+            return null;
         });
     }
 
-    private static int count(int[] changed) {
-        int sum = 0;
-        for (int one : changed) {
-            sum += Math.max(0, one);
-        }
-        return sum;
+    private static PreparedStatement insert(Tx work) throws SQLException {
+        return work.connection().prepareStatement(work.dialect().insertIgnore() + " INTO " + TABLE
+                + " (profile_key, player_uuid, zone_id, found_at) VALUES (?, ?, ?, ?)");
+    }
+
+    private static void fill(PreparedStatement insert, Found one) throws SQLException {
+        insert.setString(1, one.profile());
+        insert.setString(2, one.player());
+        insert.setString(3, one.zone());
+        insert.setLong(4, one.at());
     }
 
     List<Found> all() throws SQLException {

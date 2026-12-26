@@ -6,6 +6,7 @@ import com.mystipixel.royalcommon.storage.DatabaseSettings;
 import com.mystipixel.royalcommon.storage.DbExecutor;
 import com.mystipixel.royalcommon.storage.MainQueue;
 import com.mystipixel.royalcommon.storage.ServerId;
+import com.mystipixel.royalregen.util.DataFiles;
 import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.configuration.file.YamlConfiguration;
 
@@ -45,10 +46,32 @@ final class DiscoveryStorage {
         };
     }
 
-    /** Connects; may take as long as the connection timeout. */
-    static Database open(ConfigurationSection storage, File folder, Logger logger) throws SQLException {
-        return mysql(storage) ? Database.open(DatabaseSettings.from(storage).poolName("RoyalRegen")
+    /** An open database that has what was kept elsewhere before. {@code local} is what a local file still has to add. */
+    record Opened(Database database, List<DiscoveryTable.Found> local) {
+    }
+
+    /** Connects and takes over what was kept elsewhere. Can take long, so on a running server not on the main thread. */
+    static Opened open(ConfigurationSection storage, File folder, Logger logger) throws SQLException, IOException {
+        boolean mysql = mysql(storage);
+        Database database = mysql ? Database.open(DatabaseSettings.from(storage).poolName("RoyalRegen")
                 .mysqlDatabase("royalregen").mysqlPoolSize(2).build(), folder, logger) : openLocal(folder, logger);
+        boolean done = false;
+        try {
+            DiscoveryTable table = new DiscoveryTable(database.tx());
+            table.create();
+            OldDiscoveries.importInto(table, folder, logger);
+            List<DiscoveryTable.Found> local = mysql && new File(folder, LOCAL_FILE).isFile()
+                    ? readLocal(folder, logger) : null;
+            if (local != null) {
+                table.addAll(local.stream().filter(DiscoveryStorage::hasNoProfile).toList());
+            }
+            done = true;
+            return new Opened(database, local);
+        } finally {
+            if (!done) {
+                database.close();
+            }
+        }
     }
 
     private static Database openLocal(File folder, Logger logger) throws SQLException {
@@ -58,40 +81,28 @@ final class DiscoveryStorage {
                 logger);
     }
 
-    /**
-     * Makes the table, takes over what was kept elsewhere before, and starts telling profiles apart. Closes the
-     * database when that fails.
-     */
-    DiscoveryStorage(Database database, boolean mysql, File folder, ProfileScope.Builder profiles, MainQueue main,
+    /** Starts telling profiles apart. Main thread. Closes the database when that fails. */
+    DiscoveryStorage(Opened opened, File folder, ProfileScope.Builder profiles, MainQueue main,
                      Discoveries.Listener listener, LongSupplier clock, Logger logger) throws SQLException, IOException {
-        this.database = database;
+        this.database = opened.database();
         this.main = main;
         this.db = new DbExecutor("RoyalRegen", main, logger);
         this.table = new DiscoveryTable(database.tx());
         this.discoveries = new Discoveries(table, db, listener, clock);
         boolean started = false;
         try {
-            table.create();
-            OldDiscoveries.importInto(table, folder, logger);
-            File local = new File(folder, LOCAL_FILE);
-            List<DiscoveryTable.Found> before = mysql && local.isFile() ? readLocal(folder, logger) : null;
-            if (before != null) {
-                table.addAll(before.stream().filter(DiscoveryStorage::hasNoProfile).toList());
-            }
             this.scope = profiles.perPlayerWord(DiscoveryTable.NO_PROFILE)
                     .rows(table, database, db, TABLE_PREFIX, ServerId.resolve(null, folder.toPath()))
                     .listener(discoveries).build();
             discoveries.use(scope);
             scope.start();
-            if (before != null) {
-                // after start() has asked for it to be decided whether old data moves by itself: rows of profiles stop that
+            if (opened.local() != null) {
+                // after start() has asked whether old data moves by itself: rows of profiles stop that
                 db.submit("take over " + LOCAL_FILE, () -> {
-                    table.addAll(before.stream().filter(found -> !hasNoProfile(found)).toList());
-                    OldDiscoveries.putAside(local);
-                    for (String rest : List.of("-wal", "-shm")) {
-                        Files.deleteIfExists(folder.toPath().resolve(LOCAL_FILE + rest));
-                    }
-                    logger.info("Took over " + before.size() + " discovered zone(s) from " + LOCAL_FILE + ".");
+                    table.addAll(opened.local().stream().filter(found -> !hasNoProfile(found)).toList());
+                    OldDiscoveries.putAside(new File(folder, LOCAL_FILE));
+                    deleteLeftovers(folder);
+                    logger.info("Took over " + opened.local().size() + " discovered zone(s) from " + LOCAL_FILE + ".");
                     return null;
                 });
             }
@@ -104,16 +115,44 @@ final class DiscoveryStorage {
         }
     }
 
+    private static void deleteLeftovers(File folder) throws IOException {
+        for (String rest : List.of("-wal", "-shm")) {
+            Files.deleteIfExists(folder.toPath().resolve(LOCAL_FILE + rest));
+        }
+    }
+
     private static boolean hasNoProfile(DiscoveryTable.Found found) {
         return found.profile().equals(DiscoveryTable.NO_PROFILE);
     }
 
-    private static List<DiscoveryTable.Found> readLocal(File folder, Logger logger) throws SQLException {
+    // null when the file is damaged; it is put aside then
+    private static List<DiscoveryTable.Found> readLocal(File folder, Logger logger) throws SQLException, IOException {
         try (Database local = openLocal(folder, logger)) {
             DiscoveryTable table = new DiscoveryTable(local.tx());
             table.create();
             return table.all();
+        } catch (SQLException e) {
+            if (!damaged(e)) {
+                throw e;
+            }
         }
+        File file = new File(folder, LOCAL_FILE);
+        File copy = DataFiles.keepCorruptCopy(file);
+        Files.delete(file.toPath());
+        deleteLeftovers(folder);
+        logger.severe(LOCAL_FILE + " is damaged, so no discoveries were taken over from it. The damaged file was kept as "
+                + copy.getName() + ".");
+        return null;
+    }
+
+    private static boolean damaged(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            // SQLITE_CORRUPT and SQLITE_NOTADB
+            if (cause instanceof SQLException sql && (sql.getErrorCode() == 11 || sql.getErrorCode() == 26)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     Discoveries discoveries() {
