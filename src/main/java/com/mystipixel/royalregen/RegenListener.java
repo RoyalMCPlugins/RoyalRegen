@@ -1365,7 +1365,7 @@ public final class RegenListener implements Listener {
 
     @EventHandler(priority = EventPriority.MONITOR)
     public void onJoin(PlayerJoinEvent event) {
-        plugin.discovery().update(event.getPlayer(), event.getPlayer().getLocation());
+        plugin.discovery().join(event.getPlayer());
     }
 
     // a passenger's movement doesn't fire a player move

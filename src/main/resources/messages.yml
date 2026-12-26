@@ -46,7 +46,7 @@ admin:
   # Told to admins as they join when config.yml could not be read at startup.
   config-broken: "&cRoyalRegen could not read config.yml: &e%error%&c. It runs on the last config that worked, or keeps the worlds it names closed to building. Fix it, then &e/royalregen reload&c."
   no-permission: "&cYou don't have permission to do that."
-  help: "&cUsage: &e/%label% reload|status|wand|pos1|pos2|create|info|show|redefine|addblock|removeblock|restore|clear|delete|bypass"
+  help: "&cUsage: &e/%label% reload|status|wand|pos1|pos2|create|info|show|redefine|addblock|removeblock|restore|clear|delete|bypass|old-data|skyblock-removed|hand-back"
   players-only: "&cOnly players can do that."
   status:
     header: "&6RoyalRegen &8» &f%zones%&7 zone(s), &f%pending%&7 block(s) waiting to return"
@@ -111,3 +111,20 @@ admin:
     not-editing: "&6RoyalRegen &8» &7Zones already treat you as a player. Editing needs creative mode or &froyalregen.bypass&7."
     editing: "&6RoyalRegen &8» &aYou can edit zones again."
     testing: "&6RoyalRegen &8» &7Zones now treat you as a player: you can only harvest. Run &f/royalregen bypass&7 again to edit, or log out."
+  # /royalregen old-data, skyblock-removed and hand-back: only needed once RoyalSkyblock was added to the server, or removed
+  profiles:
+    no-storage: "&cDiscovered zones are not open right now. See the console."
+    old-data-none: "&7Nobody has discovered zones from before RoyalSkyblock that aren't on a profile."
+    old-data-list: "&eWith discovered zones from before RoyalSkyblock: &f%players%&e. Copy them to a profile with &f/royalregen old-data <player>&e."
+    removed-explain: "&eOnly if RoyalSkyblock was removed for good: with &f/royalregen skyblock-removed confirm&e and a restart, every Royal plugin works without profiles. Nothing is deleted; &f/royalregen hand-back&e gives a player what one profile discovered."
+    removed-confirmed: "&aNoted. Restart the server to go on without profiles."
+    still-here: "&cRoyalSkyblock is still on this server."
+    hand-back-usage: "&cUsage: &e/royalregen hand-back <player> [profile]"
+    hand-back-list: "&e%player% discovered zones on these profiles: &f%profiles%"
+    never-here: "&cNo player called '%player%' has been here."
+    moved: "&aThe discovered zones of %player% are in place."
+    nothing: "&7%player% has nothing there to move."
+    no-profile: "&c%player% has no profile of their own that can get them."
+    busy: "&cSomething of %player% is being saved. Try again in a moment."
+    not-now: "&cNot possible now: old-data needs RoyalSkyblock to run, and hand-back needs it to be removed for good."
+    failed: "&cThat didn't work. See the console."
