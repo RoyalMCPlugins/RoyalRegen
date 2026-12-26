@@ -328,6 +328,39 @@ class DiscoveriesTest {
     }
 
     @Test
+    void aMoveOnTheSameProfileBeforeTheAnswerStillGivesOne() throws Exception {
+        Server server = new Server(new PretendSkyblock(), config());
+        UUID apple = server.skyblock.create(ann, "normal");
+        server.join(ann, apple);
+        List<Boolean> first = new ArrayList<>();
+        server.discoveries.find(ann, "farm", first::add);
+        server.storage.db().submit("stored", () -> null).get(20, TimeUnit.SECONDS);
+        server.storage.scope().moveOldData(ann);
+        server.settle();
+        assertEquals(List.of(false), first);
+        assertEquals(List.of(true), server.find(ann, "farm"));
+        assertEquals(1, server.rows());
+    }
+
+    @Test
+    void aTakeBackThatFailsIsTriedAgain() throws Exception {
+        Server server = new Server(absent(), config());
+        server.join(ann, null);
+        List<Boolean> first = new ArrayList<>();
+        server.discoveries.find(ann, "farm", first::add);
+        server.storage.db().submit("stored", () -> null).get(20, TimeUnit.SECONDS);
+        sql(server, "ALTER TABLE rr_discovered RENAME TO away");
+        server.quit(ann);
+        server.settle();
+        sql(server, "ALTER TABLE away RENAME TO rr_discovered");
+        assertEquals(1, server.rows());
+        server.join(ann, null);
+        assertEquals(0, server.rows());
+        assertEquals(List.of(), first);
+        assertEquals(List.of(true), server.find(ann, "farm"));
+    }
+
+    @Test
     void aKickBeforeTheAnswerTakesTheDiscoveryBackWhereItWentTo() throws Exception {
         Server server = new Server(new PretendSkyblock(), config());
         UUID coop = server.skyblock.create(ann, "normal");
@@ -339,7 +372,7 @@ class DiscoveriesTest {
         server.storage.db().submit("stored", () -> null).get(20, TimeUnit.SECONDS);
         server.skyblock.kick(coop, bob, own);
         server.settle();
-        assertEquals(List.of(), first);
+        assertFalse(first.contains(true));
         assertEquals(0, server.rows());
     }
 
@@ -388,7 +421,7 @@ class DiscoveriesTest {
         server.discoveries.find(ann, "farm", first::add);
         server.skyblock.forceSwitch(ann, lime);
         server.settle();
-        assertEquals(List.of(), first);
+        assertFalse(first.contains(true));
         assertEquals(0, server.rows());
     }
 

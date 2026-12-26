@@ -13,6 +13,7 @@ import org.bukkit.configuration.file.YamlConfiguration;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.List;
@@ -24,6 +25,7 @@ import java.util.logging.Logger;
 final class DiscoveryStorage {
 
     static final String LOCAL_FILE = "discovered.db";
+    private static final List<String> LEFTOVERS = List.of("-wal", "-shm");
     private static final String TABLE_PREFIX = "royalregen";
     // longer than a MySQL connection waits for a locked row
     private static final Duration STOP_WAIT = Duration.ofSeconds(15);
@@ -116,7 +118,7 @@ final class DiscoveryStorage {
     }
 
     private static void deleteLeftovers(File folder) throws IOException {
-        for (String rest : List.of("-wal", "-shm")) {
+        for (String rest : LEFTOVERS) {
             Files.deleteIfExists(folder.toPath().resolve(LOCAL_FILE + rest));
         }
     }
@@ -139,7 +141,12 @@ final class DiscoveryStorage {
         File file = new File(folder, LOCAL_FILE);
         File copy = DataFiles.keepCorruptCopy(file);
         Files.delete(file.toPath());
-        deleteLeftovers(folder);
+        for (String rest : LEFTOVERS) {
+            Path leftover = folder.toPath().resolve(LOCAL_FILE + rest);
+            if (Files.exists(leftover)) {
+                Files.move(leftover, copy.toPath().resolveSibling(copy.getName() + rest));
+            }
+        }
         logger.severe(LOCAL_FILE + " is damaged, so no discoveries were taken over from it. The damaged file was kept as "
                 + copy.getName() + ".");
         return null;

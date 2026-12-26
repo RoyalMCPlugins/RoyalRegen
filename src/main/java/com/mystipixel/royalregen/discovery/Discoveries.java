@@ -80,6 +80,8 @@ final class Discoveries implements ProfileListener {
     private final Map<ProfileKey, Loaded> memory = new ConcurrentHashMap<>();
     private final Map<UUID, ProfileKey> last = new HashMap<>();
     private final Set<Find> finds = new LinkedHashSet<>();
+    // database thread only: rows that may still be there although nobody was told of the discovery
+    private final Set<Find> owed = new LinkedHashSet<>();
 
     Discoveries(DiscoveryTable table, DbExecutor db, Listener listener, LongSupplier clock) {
         this.table = table;
@@ -137,11 +139,31 @@ final class Discoveries implements ProfileListener {
         if (find.step.get() == Step.GIVEN_UP) {
             return false;
         }
-        boolean added = table.add(find.key, find.zone, find.at);
+        takeBackOwed();
+        boolean added;
+        try {
+            added = table.add(find.key, find.zone, find.at);
+        } catch (SQLException | RuntimeException unknown) {
+            owed.add(find);         // the connection can break after the row went in
+            throw unknown;
+        }
         if (!find.step.compareAndSet(Step.WAITING, Step.STORED) && added) {
-            table.remove(find.key, find.zone, find.at);
+            takeBack(find);
         }
         return added;
+    }
+
+    // a row that stayed would make the next visit an ordinary one, and its reward would never come
+    private void takeBack(Find find) throws SQLException {
+        owed.add(find);
+        takeBackOwed();
+    }
+
+    private void takeBackOwed() throws SQLException {
+        for (Find find : List.copyOf(owed)) {
+            table.remove(scope.whereNow(find.key), find.zone, find.at);
+            owed.remove(find);
+        }
     }
 
     private void stored(Find find, boolean added, Throwable failure) {
@@ -162,11 +184,14 @@ final class Discoveries implements ProfileListener {
             now.zones.remove(find.zone);
         }
         if (added) {
-            ProfileKey at = scope.whereNow(find.key);
-            db.submit("undo discovery of " + at, () -> {
-                table.remove(at, find.zone, find.at);
+            db.submit("undo discovery of " + find.key, () -> {
+                takeBack(find);
                 return null;
             });
+        }
+        // a finished switch announces the zone again, a move of rows on the same profile does not
+        if (find.key.equals(last.get(find.key.player()))) {
+            find.first.accept(false);
         }
     }
 
@@ -196,7 +221,10 @@ final class Discoveries implements ProfileListener {
         Loaded loaded = new Loaded();
         memory.put(key, loaded);
         last.put(key.player(), key);
-        db.submit("discoveries of " + key, () -> table.load(key)).whenCompleteAsync((zones, failure) -> {
+        db.submit("discoveries of " + key, () -> {
+            takeBackOwed();
+            return table.load(key);
+        }).whenCompleteAsync((zones, failure) -> {
             if (memory.get(key) != loaded) {
                 return;
             }

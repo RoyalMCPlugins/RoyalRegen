@@ -80,7 +80,8 @@ public final class DiscoveryService implements Discoveries.Listener {
 
     private void failed(Throwable e) {
         plugin.getLogger().log(Level.SEVERE, "Discovered zones could not be opened. Zones work, but nobody discovers"
-                + " one until this is fixed; it is tried again every minute.", e);
+                + " one until this is fixed; it is tried again every minute. After a change to storage in config.yml,"
+                + " restart the server.", e);
     }
 
     private void openLater(ConfigurationSection config, long ticks) {
