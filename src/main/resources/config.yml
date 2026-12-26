@@ -46,6 +46,26 @@ felling:
   # Logs broken per tick. Lower looks smoother.
   per-tick: 6
 
+# Where it is remembered which zones players have discovered. With RoyalSkyblock every
+# profile discovers zones for itself, without it every player does. Changing this needs
+# a restart. Blocks waiting to return always stay in a file on this server.
+storage:
+  # local: a file in this folder, discovered.db.
+  # mysql: a MySQL or MariaDB database, so servers can share it. What this server had
+  # locally is taken over at the first start. Zones with the same id then count as one
+  # zone, so give different zones different ids.
+  type: local
+  mysql:
+    host: localhost
+    port: 3306
+    database: royalregen
+    username: root
+    password: ""
+    # allowPublicKeyRetrieval lets MySQL 8 log in without SSL. With MySQL on another
+    # machine, use SSL if you can. The timeouts are in milliseconds.
+    properties: "useSSL=false&allowPublicKeyRetrieval=true&connectTimeout=10000&socketTimeout=30000"
+    pool-size: 2
+
 zones:
 
   # Example 1: a public farm players may harvest but not rebuild.

@@ -106,7 +106,7 @@ class MessageDefaultsTest {
                         + "&7 in &f" + "world" + "&7.",
                 render(shipped, "admin.corner.set", "%corner%", "1", "%x%", "10", "%y%", "64", "%z%", "-3",
                         "%world%", "world"));
-        assertEquals("&cUsage: &e/" + "rr" + " reload|status|wand|pos1|pos2|create|info|show|redefine|addblock|removeblock|restore|clear|delete|bypass",
+        assertEquals("&cUsage: &e/" + "rr" + " reload|status|wand|pos1|pos2|create|info|show|redefine|addblock|removeblock|restore|clear|delete|bypass|old-data|skyblock-removed|hand-back",
                 render(shipped, "admin.help", "%label%", "rr"));
         assertEquals("&6RoyalRegen &8» &aZone '&e" + id + "&a' created and live: &f" + "minecraft:stone"
                         + "&a on a " + 45 + "s timer.",

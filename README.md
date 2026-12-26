@@ -84,7 +84,8 @@ Block names work with or without the `minecraft:` namespace. Per-block options:
 
 Each zone can also announce itself when a player walks, rides or teleports in — a title on the first
 visit, the display name after that. Set `discovery.enabled: false` to turn that off. A zone without its own
-`display-name`, `discovery.title` or `discovery.subtitle` uses `zone-defaults` in `messages.yml`.
+`display-name`, `discovery.title` or `discovery.subtitle` uses `zone-defaults` in `messages.yml`. What players have discovered is kept in a local file or in MySQL, see
+[Storage](#storage).
 
 Zone-level options besides the block list:
 
@@ -223,6 +224,37 @@ and the zone's area opened up: with WorldGuard, give the region `block-break`, `
 `interact` set to `allow`. Every brush stroke swaps the block for its next dust stage, which WorldGuard
 checks as a break plus a place, and starting to brush is a right-click on the block.
 
+## Storage
+
+RoyalRegen remembers which zones each player has discovered. `storage.type` in `config.yml` says where:
+
+| Type | Where |
+|---|---|
+| `local` | The default: `discovered.db` in `plugins/RoyalRegen/`. Nothing to set up. |
+| `mysql` | A MySQL or MariaDB database, which several servers can share. Fill in `storage.mysql`; the database must exist, the table is made for you. |
+
+- Changing it needs a restart, not just `/royalregen reload`. On the first start with `mysql`, what this server had in
+  `discovered.db` is added to the database and the file is renamed to `discovered.db.imported`. Going back to `local` starts
+  with an empty file; what is in the database stays there.
+- On a shared database, zones with the same id count as one zone. Give different zones on different servers different ids.
+- The `discovered.yml` of older versions is taken over at the first start and renamed to `discovered.yml.imported`. If you
+  ever go back to an older version, rename it back first.
+- If the database can't be reached, zones regenerate and stay protected as always. Nobody discovers a zone until it is back;
+  they get the title of an ordinary visit, and their first visit still counts later.
+- Blocks waiting to return are always kept on the server they are on, in `pending.yml`.
+
+### With RoyalSkyblock
+
+With RoyalSkyblock installed, every profile discovers zones for itself. There is nothing to set up. Without RoyalSkyblock,
+discoveries belong to the player.
+
+- What a player discovered before you added RoyalSkyblock is copied to their oldest profile of their own. If that couldn't
+  happen by itself, `/royalregen old-data` lists the players and `/royalregen old-data <player>` does it.
+- A new profile sees every first visit again. If something of yours rewards a first visit, it does so once per profile.
+- If RoyalSkyblock is missing at a start, nobody discovers zones until it is back. If you removed it for good, run
+  `/royalregen skyblock-removed confirm` and restart: discoveries belong to the player again. `/royalregen hand-back <player>`
+  lists the profiles a player discovered zones on, and with a profile id added it gives them those zones.
+
 ## Commands
 
 ```text
@@ -240,6 +272,9 @@ checks as a break plus a place, and starting to brush is a right-click on the bl
 /royalregen clear <zone>                  Forget a zone's waiting blocks, keeping what is there now
 /royalregen delete <zone> confirm         Remove a zone from config.yml
 /royalregen bypass                        Be treated as a player, to test your own zones. Again to edit
+/royalregen old-data [player]             After adding RoyalSkyblock: who has discoveries on no profile, or copy them
+/royalregen skyblock-removed confirm      After removing RoyalSkyblock for good
+/royalregen hand-back <player> [profile]  After that: give a player what one of their profiles discovered
 ```
 
 Aliases: `/rregen`, `/regen`.
@@ -252,7 +287,7 @@ With [PlaceholderAPI](https://modrinth.com/plugin/placeholderapi) installed:
 |---|---|
 | `%royalregen_zone%` | The id of the zone the player is in, empty outside one |
 | `%royalregen_zone_name%` | Its display name |
-| `%royalregen_discovered%` | How many zones the player has discovered |
+| `%royalregen_discovered%` | How many zones the player has discovered, on their current profile with RoyalSkyblock |
 | `%royalregen_zones_total%` | How many there are to discover |
 
 Any plugin that can check a placeholder can use the zone, for example to give more skill XP in one mine
@@ -261,7 +296,7 @@ than in another.
 ## For developers
 
 In `com.mystipixel.royalregen.api`: `RegenHarvestEvent` (a harvest that is certain, so safe to reward),
-`RegenRestoreEvent`, `ZoneEnterEvent`, and `RoyalRegenApi.zoneIdAt(block)` and `isWaiting(block)`.
+`RegenRestoreEvent`, `ZoneEnterEvent` (its `isFirstVisit()` is per profile with RoyalSkyblock), and `RoyalRegenApi.zoneIdAt(block)` and `isWaiting(block)`.
 
 ## Permissions
 
