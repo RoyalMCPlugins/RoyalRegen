@@ -5,8 +5,11 @@ import org.bukkit.event.Event;
 import org.bukkit.event.HandlerList;
 
 /**
- * A player walked, warped or logged in to a zone. {@code firstVisit} is true the first time they discover it;
- * zones with discovery switched off are never discovered, so there it is always false.
+ * A player walked, warped or logged in to a zone. {@code firstVisit} is true the first time they discover it, on
+ * each profile where RoyalSkyblock runs. Zones with discovery switched off are never discovered, so there it is always
+ * false, as it is while the player's discoveries can't be read.
+ *
+ * <p>Called on the main thread, but it can come a moment after the player arrived.
  */
 public final class ZoneEnterEvent extends Event {
 

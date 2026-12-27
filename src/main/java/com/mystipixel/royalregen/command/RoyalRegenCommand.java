@@ -3,6 +3,7 @@ package com.mystipixel.royalregen.command;
 import com.mystipixel.royalregen.RegenListener;
 import com.mystipixel.royalregen.RoyalRegenPlugin;
 import com.mystipixel.royalregen.Zone;
+import com.mystipixel.royalregen.discovery.ProfileCommands;
 import com.mystipixel.royalregen.util.DataFiles;
 import com.mystipixel.royalregen.util.Text;
 import net.kyori.adventure.text.format.TextDecoration;
@@ -47,7 +48,8 @@ public final class RoyalRegenCommand implements CommandExecutor, TabCompleter, L
     private static final Pattern ZONE_ID = Pattern.compile("[a-z0-9_-]{1,32}");
 
     private static final List<String> ACTIONS = List.of("reload", "status", "wand", "pos1", "pos2", "create",
-            "info", "show", "redefine", "addblock", "removeblock", "restore", "clear", "delete", "bypass");
+            "info", "show", "redefine", "addblock", "removeblock", "restore", "clear", "delete", "bypass",
+            "old-data", "skyblock-removed", "hand-back");
     private static final Set<String> ZONE_ACTIONS = Set.of("info", "show", "redefine", "addblock", "removeblock",
             "restore", "clear", "delete");
 
@@ -56,11 +58,13 @@ public final class RoyalRegenCommand implements CommandExecutor, TabCompleter, L
     private final Map<UUID, Location> pos2 = new HashMap<>();
 
     private final ZoneOutlines outlines;
+    private final ProfileCommands profiles;
     private final NamespacedKey wandKey;
 
     public RoyalRegenCommand(RoyalRegenPlugin plugin) {
         this.plugin = plugin;
         this.outlines = new ZoneOutlines(plugin);
+        this.profiles = new ProfileCommands(plugin);
         this.wandKey = new NamespacedKey(plugin, "wand");
         plugin.getServer().getPluginManager().registerEvents(outlines, plugin);
     }
@@ -103,6 +107,7 @@ public final class RoyalRegenCommand implements CommandExecutor, TabCompleter, L
             case "addblock", "removeblock" -> block(sender, action, args);
             case "delete" -> delete(sender, args);
             case "bypass" -> bypass(sender);
+            case "old-data", "skyblock-removed", "hand-back" -> profiles.run(sender, args);
             default -> plugin.messages().reply(sender, "admin.help", "%label%", label);
         }
         return true;

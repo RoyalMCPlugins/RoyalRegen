@@ -7,6 +7,7 @@ import com.mystipixel.royalcommon.config.Yaml;
 import com.mystipixel.royalcommon.util.StartupLock;
 import com.mystipixel.royalregen.command.RoyalRegenCommand;
 import com.mystipixel.royalregen.message.MessageManager;
+import com.mystipixel.royalregen.discovery.DiscoveryService;
 import com.mystipixel.royalregen.hook.ExternalItems;
 import com.mystipixel.royalregen.hook.RegenPlaceholders;
 import com.mystipixel.royalregen.util.DataFiles;
@@ -85,7 +86,10 @@ public final class RoyalRegenPlugin extends JavaPlugin {
         java.io.File pendingFile = new File(getDataFolder(), "pending.yml");
         regen.loadPending(pendingFile);
         getServer().getScheduler().runTaskTimer(this, regen::savePendingIfDirty, 100L, 100L);
-        getServer().getScheduler().runTaskTimer(this, discovery::save, 100L, 100L);
+        // not on a config that can't be read: it may have named another storage
+        if (!lock.isLocked()) {
+            discovery.start(false);
+        }
 
         setupMetrics();
         if (getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
@@ -106,9 +110,6 @@ public final class RoyalRegenPlugin extends JavaPlugin {
 
     @Override
     public void onDisable() {
-        if (discovery != null) {
-            discovery.close();
-        }
         if (regen != null) {
             int restored = regen.restoreAll();
             if (restored > 0) {
@@ -116,6 +117,9 @@ public final class RoyalRegenPlugin extends JavaPlugin {
             }
             // only restores for unloaded worlds are left; this keeps them for the next start
             regen.closePending();
+        }
+        if (discovery != null) {
+            discovery.close();          // last: a database that doesn't answer makes it wait
         }
     }
 
@@ -167,6 +171,7 @@ public final class RoyalRegenPlugin extends JavaPlugin {
             return reload.problem();
         }
         useConfig();
+        discovery.start(true);          // does nothing unless the config was unreadable until now
         return null;
     }
 

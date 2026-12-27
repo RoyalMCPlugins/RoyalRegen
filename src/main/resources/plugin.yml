@@ -10,10 +10,11 @@ softdepend:
   - PlaceholderAPI
   - eco
   - EcoItems
+  - RoyalSkyblock
 commands:
   royalregen:
     description: RoyalRegen admin tools.
-    usage: /royalregen reload|status|wand|pos1|pos2|create|info|show|redefine|addblock|removeblock|restore|clear|delete|bypass
+    usage: /royalregen reload|status|wand|pos1|pos2|create|info|show|redefine|addblock|removeblock|restore|clear|delete|bypass|old-data|skyblock-removed|hand-back
     aliases: [rregen, regen]
 permissions:
   royalregen.admin:
