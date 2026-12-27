@@ -17,7 +17,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 
 /**
- * Crash-safe reads and writes for small data files (the RoyalMinions {@code util/DataFiles} pattern). Writes
+ * Crash-safe reads and writes for small data files. Writes
  * go to a synced sibling that is moved into place, and failed reads throw instead of returning empty.
  */
 public final class DataFiles {
