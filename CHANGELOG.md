@@ -1,3 +1,32 @@
+## 2026.52.2 - 2026-12-26
+
+Discovered zones can now be kept in MySQL, and with RoyalSkyblock every profile discovers zones for itself.
+
+### Before you update
+- Back up `plugins/RoyalRegen/` first.
+- At the first start, `discovered.yml` is moved into a new file, `discovered.db`, and renamed to `discovered.yml.imported`. To go back to 2026.52.1, rename it to `discovered.yml` first. Zones discovered after the update are not in it.
+- A new `storage` section is added to your `config.yml` by itself, after a backup. The default is `local`, so there is nothing to set up. Your zones are not changed. `messages.yml` is not changed either, so the help of `/royalregen` does not list the new commands on existing servers. They work anyway.
+- **Without RoyalSkyblock** discoveries stay with the player, as before.
+- **With RoyalSkyblock** you need version 2026.52.2 or newer. With an older one, nobody discovers zones until you update it.
+- With RoyalSkyblock, what a player has discovered is copied once, when they join. It goes to the oldest profile they own that is not Ironman, or to the oldest Ironman one if they own nothing else. Their other profiles start with no discovered zones, so they see the first-visit titles again.
+- If another plugin of yours rewards a first visit, it now does so once per profile.
+- If the copy did not happen by itself, `/royalregen old-data` lists those players and `/royalregen old-data <player>` copies their zones.
+- If RoyalSkyblock is missing at a start, nobody discovers zones until it is back. Blocks still return and zones stay protected.
+- If you remove RoyalSkyblock for good, run `/royalregen skyblock-removed confirm` and restart. This counts for all Royal plugins on that server. **Only confirm when no server on that database runs RoyalSkyblock any more.**
+
+### Features
+- With RoyalSkyblock, discovered zones, first-visit titles and `%royalregen_discovered%` belong to the profile. In a coop, every member discovers zones for themselves.
+- Several servers can share discovered zones through MySQL (`storage.type: mysql`). Create the database, fill in `storage.mysql` and restart. The database user needs the rights `CREATE` and `DROP`. What the server had in `discovered.db` is added to the database.
+- Zones with the same id count as one zone on a shared database. Give different zones different ids.
+- If servers with and without RoyalSkyblock share a database, start the ones without it first. Old discoveries are then only copied to profiles with `/royalregen old-data <player>`.
+- On MySQL, old discoveries are not copied to profiles in the first five minutes after RoyalRegen first uses the database. Until then, those players discover nothing.
+- If the database can't be reached, blocks still return and zones stay protected. A first visit can still be made once it is back.
+- `/royalregen hand-back <player> [profile]` gives a player the zones of one of their profiles, after RoyalSkyblock was removed for good and you confirmed it.
+- For developers: `isFirstVisit()` of `ZoneEnterEvent` is per profile with RoyalSkyblock. The event can come a moment after the player arrives.
+
+### Not tested
+- MariaDB. Sharing was tested on MySQL 8.4.
+
 ## 2026.52.1 - 2026-12-25
 
 ### Before you update
