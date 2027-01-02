@@ -1,3 +1,16 @@
+## 2026.53.0 - 2027-01-02
+
+RoyalRegen now works with the new eco.
+
+**eco is optional.** This version works with eco 2027.01 and newer, with the older eco versions, and without eco. With RoyalRegen 2026.52.2 and older, everything that uses eco stops working on eco 2027.01.
+
+### Before you update
+- Replace the jar. No settings or data change.
+- Going to eco 2027.01? Update RoyalRegen before eco or together with it.
+
+### Features
+- Custom items as drops (`ecoitems:<id>`) work with eco 2027.01.
+
 ## 2026.52.2 - 2026-12-26
 
 Discovered zones can now be kept in MySQL, and with RoyalSkyblock every profile discovers zones for itself.
