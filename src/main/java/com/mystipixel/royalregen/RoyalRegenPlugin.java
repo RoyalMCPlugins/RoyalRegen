@@ -340,7 +340,7 @@ public final class RoyalRegenPlugin extends JavaPlugin {
 
     /** An item of another plugin for a {@code drops:} entry, or null (logged) when there is none. */
     ItemStack externalItem(String id) {
-        ItemStack item = ExternalItems.create(id);
+        ItemStack item = ExternalItems.create(id, getLogger());
         if (item == null && unknownItems.add(id)) {
             getLogger().warning("Drop '" + id + "' isn't an item any installed plugin knows, so it drops nothing."
                     + " EcoItems ids are written ecoitems:<id>.");
